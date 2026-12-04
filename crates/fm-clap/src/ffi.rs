@@ -935,6 +935,46 @@ static MEMORY: oscairn_plugin_memory = oscairn_plugin_memory {
     current: Some(memory_current),
 };
 
+/// The FM operator view's one view number: every parameter named in `view_field` belongs to it.
+const FM_VIEW: u32 = 1;
+
+/// A parameter's place in the FM operator view (field, index): the algorithm and feedback are the view's own
+/// (index 0); an operator's level, frequency, four-stage envelope and key scaling carry the operator's number.
+fn view_field(p: &fm_core::params::Param) -> Option<(u32, u32)> {
+    let field = match (p.op, p.name) {
+        (None, "algorithm") => (oscairn_field::OSCAIRN_FIELD_ALGORITHM, 0),
+        (None, "feedback") => (oscairn_field::OSCAIRN_FIELD_FEEDBACK, 0),
+        (Some(o), name) => {
+            let f = match name {
+                "level" => oscairn_field::OSCAIRN_FIELD_OPERATOR_LEVEL,
+                "coarse" => oscairn_field::OSCAIRN_FIELD_RATIO,
+                "fine" => oscairn_field::OSCAIRN_FIELD_FINE,
+                "detune" => oscairn_field::OSCAIRN_FIELD_DETUNE,
+                "mode" => oscairn_field::OSCAIRN_FIELD_FIXED,
+                "eg_level_attack" => oscairn_field::OSCAIRN_FIELD_LEVEL_0 + 1,
+                "eg_level_decay1" => oscairn_field::OSCAIRN_FIELD_LEVEL_0 + 2,
+                "eg_level_decay2" => oscairn_field::OSCAIRN_FIELD_LEVEL_0 + 3,
+                "eg_level_release" => oscairn_field::OSCAIRN_FIELD_LEVEL_0 + 4,
+                "eg_time_attack" => oscairn_field::OSCAIRN_FIELD_TIME_1,
+                "eg_time_decay1" => oscairn_field::OSCAIRN_FIELD_TIME_1 + 1,
+                "eg_time_decay2" => oscairn_field::OSCAIRN_FIELD_TIME_1 + 2,
+                "eg_time_release" => oscairn_field::OSCAIRN_FIELD_TIME_1 + 3,
+                "scaling_break" => oscairn_field::OSCAIRN_FIELD_BREAKPOINT,
+                "scaling_low_depth" => oscairn_field::OSCAIRN_FIELD_LEFT_DEPTH,
+                "scaling_high_depth" => oscairn_field::OSCAIRN_FIELD_RIGHT_DEPTH,
+                "scaling_low_curve" => oscairn_field::OSCAIRN_FIELD_LEFT_CURVE,
+                "scaling_high_curve" => oscairn_field::OSCAIRN_FIELD_RIGHT_CURVE,
+                "level_velocity" => oscairn_field::OSCAIRN_FIELD_VELOCITY_DEPTH,
+                _ => return None,
+            };
+            return Some((f, u32::from(o) + 1));
+        }
+        _ => return None,
+    };
+    #[allow(clippy::unnecessary_cast)] // the bindings type the field u32 on some platforms, not on all
+    Some((field.0 as u32, field.1))
+}
+
 unsafe extern "C" fn ui_hint(_: *const clap_plugin, id: clap_id, h: *mut oscairn_param_hint) -> bool {
     let Some(h) = (unsafe { h.as_mut() }).filter(|_| known(id)) else {
         return false;
@@ -945,13 +985,44 @@ unsafe extern "C" fn ui_hint(_: *const clap_plugin, id: clap_id, h: *mut oscairn
     };
     if id == BUS_ID {
         h.role = oscairn_role::OSCAIRN_ROLE_OUTPUT_BUS;
+    } else if let Some((field, index)) = u16::try_from(id)
+        .ok()
+        .and_then(index_of)
+        .and_then(|i| PARAMS.get(i))
+        .and_then(view_field)
+    {
+        (h.view, h.field, h.index) = (FM_VIEW, field, index);
     }
+    true
+}
+
+/// The routing the algorithm parameter has at `value` (1 to 88), for the operator view.
+unsafe extern "C" fn ui_algorithm(
+    _: *const clap_plugin,
+    id: clap_id,
+    value: u32,
+    out: *mut oscairn_fm_algorithm,
+) -> bool {
+    let (Some(out), Ok(v), true) = (unsafe { out.as_mut() }, i16::try_from(value), (1..=88).contains(&value)) else {
+        return false;
+    };
+    if id != u32::from(fm_core::params::Common::Algorithm as u16) {
+        return false;
+    }
+    let r = fm_core::routing::routing(v);
+    // operators number from 1 here, from 0 in the table; the table always has a feedback path
+    *out = oscairn_fm_algorithm {
+        inputs: r.mods,
+        carriers: r.carriers,
+        feedback_from: r.fb_from + 1,
+        feedback_to: r.fb_to + 1,
+    };
     true
 }
 
 static UI: oscairn_plugin_ui = oscairn_plugin_ui {
     param_hint: Some(ui_hint),
-    algorithm: None,
+    algorithm: Some(ui_algorithm),
     seconds: None,
     tab_count: None,
     tab: None,
