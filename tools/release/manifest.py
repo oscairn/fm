@@ -91,13 +91,24 @@ def main():
     else:
         oscairn_clap = json.load(open(os.path.join(REPO, c['OSCAIRN_CLAP_UPSTREAM']), encoding='utf-8'))['commit']
 
+    plugin_row = {'format': 'clap', 'id': plugin['id'], 'version': plugin['version'],
+                  'name': plugin['name'], 'kind': c['PLUGIN_KIND']}
+    if c.get('OPENS_STATE_FROM'):
+        claim_id, _, oldest = c['OPENS_STATE_FROM'].partition(' ')
+        if claim_id != plugin['id']:
+            sys.exit(f"manifest.py: OPENS_STATE_FROM names {claim_id!r}, the plugin is {plugin['id']!r}")
+        plugin_row['opensStateFrom'] = oldest
+        if c.get('SOUND_CHANGES'):
+            plugin_row['soundChanges'] = c['SOUND_CHANGES']
+    elif c.get('SOUND_CHANGES'):
+        sys.exit('manifest.py: SOUND_CHANGES without OPENS_STATE_FROM')
+
     manifest = {
         'format': 'oscairn.plugin-release',
         'version': 1,
         'package': {'id': c['PACKAGE_ID'], 'version': version, 'name': c['PACKAGE_NAME'],
                     'summary': c['PACKAGE_SUMMARY']},
-        'plugins': [{'format': 'clap', 'id': plugin['id'], 'version': plugin['version'],
-                     'name': plugin['name'], 'kind': c['PLUGIN_KIND']}],
+        'plugins': [plugin_row],
         'builds': builds,
         'source': {'url': c['SOURCE_URL'], 'revision': revision, 'tag': tag},
         'license': c['LICENSE'],
