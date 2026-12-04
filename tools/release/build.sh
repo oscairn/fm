@@ -36,4 +36,7 @@ case $want in
 esac
 clap=$build/release/$lib
 cp "$clap" "$out/$NAME-$platform.clap"
+# The plugin's layout files go in a Layouts folder beside its build file (oscairn docs/layout-file.md).
+mkdir -p "$out/Layouts"
+cp Layouts/*.json "$out/Layouts/"
 echo "build.sh: built $out/$NAME-$platform.clap"

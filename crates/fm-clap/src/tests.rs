@@ -428,7 +428,7 @@ fn descriptor_and_every_required_callback() {
         assert_eq!(CStr::from_ptr(d.id), c"org.oscairn.fm");
         assert_eq!(CStr::from_ptr(d.name), c"Oscairn FM");
         assert_eq!(CStr::from_ptr(d.vendor), c"Oscairn");
-        assert_eq!(CStr::from_ptr(d.version), c"0.6.6");
+        assert_eq!(CStr::from_ptr(d.version), c"0.6.7");
         assert!((*f).create_plugin.unwrap()(f, core::ptr::null(), c"org.oscairn.other".as_ptr()).is_null());
     }
     let a = Inst::new();
@@ -495,6 +495,41 @@ fn descriptor_and_every_required_callback() {
     let m: &oscairn_plugin_memory = a.ext(ids::OSCAIRN_EXT_MEMORY);
     assert!(m.estimate.is_some() && m.current.is_some());
     assert!(ui.param_hint.is_some());
+}
+
+// The FM operator view: the algorithm and feedback are the view's own, an operator's fields carry its number, and
+// every algorithm gives its routing.
+#[test]
+fn the_operator_view_is_hinted() {
+    let a = Inst::new();
+    let ui: &oscairn_plugin_ui = a.ext(ids::OSCAIRN_EXT_UI);
+    let hint = |id: u32| {
+        let mut h = oscairn_param_hint::default();
+        assert!(unsafe { ui.param_hint.unwrap()(a.p, id, &mut h) });
+        (h.view, h.field, h.index)
+    };
+    assert_eq!(hint(30), (1, oscairn_field::OSCAIRN_FIELD_ALGORITHM, 0));
+    assert_eq!(
+        hint(1000 + 100 * 2 + 40 + 24),
+        (1, oscairn_field::OSCAIRN_FIELD_OPERATOR_LEVEL, 3)
+    );
+    assert_eq!(
+        hint(1000 + 100 * 7 + 40 + 21),
+        (1, oscairn_field::OSCAIRN_FIELD_TIME_1 + 3, 8)
+    );
+    assert_eq!(
+        hint(1000 + 40 + 7),
+        (0, 0, 0),
+        "an operator's form is no field of the view"
+    );
+    assert_eq!(hint(10000), (0, 0, 0));
+    let mut r = oscairn_fm_algorithm::default();
+    assert!(unsafe { ui.algorithm.unwrap()(a.p, 30, 12, &mut r) });
+    assert_eq!((r.carriers, r.feedback_from, r.feedback_to), (0x93, 5, 3));
+    assert!(
+        !unsafe { ui.algorithm.unwrap()(a.p, 30, 89, &mut r) }
+            && !unsafe { ui.algorithm.unwrap()(a.p, 31, 12, &mut r) }
+    );
 }
 
 #[test]

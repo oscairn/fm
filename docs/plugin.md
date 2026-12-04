@@ -26,7 +26,7 @@ the shell has one set of CLAP types and no casts. No framework: the shell is the
 | `oscairn.sound-snapshots/draft-4` | `prepare` (all or none), `ring_out` and `choke_retiring`, `save_sound` and `sound_values` |
 | `oscairn.voice-budget/draft-2` (and draft-1, the same table) | limits applied, voices given up in the extension's order, cost and notes reported, each sound's least important voices listed (`importance`); `honors_volume` false |
 | `oscairn.memory/draft` | the instance's bytes (one allocation; the tables are shared read-only data) |
-| `oscairn.ui/draft-6` (and drafts 5 and 4) | `param_hint` for every parameter; the output bus has the output-bus role, the others none yet |
+| `oscairn.ui/draft-6` (and drafts 5 and 4) | `param_hint` for every parameter: the output bus has the output-bus role; the algorithm, feedback and each operator's level, ratio (coarse), fine, detune, frequency mode, four-stage envelope (levels 1-4, times 1-4) and key scaling are one FM operator view (view 1, the index the operator's number); `algorithm` gives each of the 88 routings; no tabs, seconds or icons |
 
 ## Parameters
 
