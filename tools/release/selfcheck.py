@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,7 +45,9 @@ OBJECTS = {
     'plugins': (['format', 'id', 'version', 'name', 'kind'],
                 {'format': ('^clap$', None), 'id': (ID, 128),
                  'version': (r'^[0-9][A-Za-z0-9.+_-]{0,63}$', None),
-                 'name': (r'^.', 128), 'kind': ('^synth$|^effect$|^note-effect$', None)}),
+                 'name': (r'^.', 128), 'kind': ('^synth$|^effect$|^note-effect$', None),
+                 'opensStateFrom': (r'^[0-9]{1,9}(\.[0-9]{1,9}){0,3}$', None),
+                 'soundChanges': (r'^.', 1000)}),
     'builds': (['platform', 'file', 'sha256', 'size'],
                {'platform': ('^linux-arm64$|^linux-x86_64$|^macos-arm64$|^macos-x86_64$|^windows-x86_64$', None),
                 'file': (r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$', None),
@@ -195,6 +198,32 @@ def check_init(dist, manifest, bad):
         bad(f"init: the library has no item {init.get('sound')}")
 
 
+def dotted(v):
+    return tuple(int(x) for x in v.split('.'))
+
+
+def check_claims(manifest, bad):
+    """import-release.py's claim_problems: the claim not newer than the version, soundChanges only with it,
+    at most 1,000 bytes of plain text (no control, format, separator... character but a space)."""
+    for p in manifest.get('plugins', []):
+        opens, changes = p.get('opensStateFrom'), p.get('soundChanges')
+        if opens is None and changes is None:
+            continue
+        if opens is None:
+            bad(f"plugins: {p['id']} says soundChanges without opensStateFrom")
+            continue
+        v = p.get('version', '')
+        if not re.fullmatch(r'[0-9]{1,9}(\.[0-9]{1,9}){0,3}', v) or not re.fullmatch(r'[0-9]{1,9}(\.[0-9]{1,9}){0,3}', opens):
+            bad(f'plugins: {p["id"]}: opensStateFrom and version must be dotted numbers: {opens!r}, {v!r}')
+        elif dotted(opens) > dotted(v):
+            bad(f'plugins: {p["id"]}: opensStateFrom {opens} is newer than its version {v}')
+        if changes is not None:
+            if not isinstance(changes, str) or not changes.strip() or len(changes.encode('utf-8', 'replace')) > 1000:
+                bad(f'plugins: {p["id"]}: soundChanges is empty or over 1000 bytes')
+            elif any(c != ' ' and unicodedata.category(c)[0] in 'CZ' for c in changes):
+                bad(f'plugins: {p["id"]}: soundChanges has a character other than printable text and plain spaces')
+
+
 def main():
     if len(sys.argv) not in (2, 3):
         sys.exit('usage: selfcheck.py <distdir> [manifest.json]')
@@ -205,6 +234,7 @@ def main():
     problems = []
     check_object('', manifest, 'manifest', problems.append)
     check_files(dist, manifest, problems.append)
+    check_claims(manifest, problems.append)
     if problems:
         for p in problems:
             print(f'selfcheck: {p}', file=sys.stderr)
