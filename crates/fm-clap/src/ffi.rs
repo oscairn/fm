@@ -971,6 +971,7 @@ fn view_field(p: &fm_core::params::Param) -> Option<(u32, u32)> {
         }
         _ => return None,
     };
+    #[allow(clippy::unnecessary_cast)] // the bindings type the field u32 on some platforms, not on all
     Some((field.0 as u32, field.1))
 }
 
