@@ -25,6 +25,9 @@ What exists:
 - `docs/sound-format.md`, `docs/coverage.md`, `docs/known-differences.md`: the sound format, what
   the engine plays parameter by parameter (with each law's accuracy), and where it differs from
   the reference.
+- `docs/parameters.md`, `docs/models.md`: every CLAP parameter (id, name, module, range, default,
+  layout page, what it does) and the settings no parameter exposes, checked against the code by
+  `crates/fm-clap/tests/docs.rs`.
 - `crates/fm-core`: the `no_std` core, without an allocator: the parameter table and the sound
   format (`params`, `sound`), the coverage report (`coverage`), the measured laws (`laws`), the 88
   routings (`routing`), plans (`plan`), the voice engine (`engine`: per-sound lanes of four voices, one

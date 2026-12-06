@@ -1,0 +1,236 @@
+//! docs/parameters.md and docs/models.md agree with the code (the oscairn/organ#2 pattern, oscairn/fm#18).
+//!
+//! Checked against the code: every CLAP parameter's id, name, module, minimum, maximum,
+//! default, stepped flag and layout pages (against `fm_core::params::PARAMS`, the name and
+//! module rules of `crates/fm-clap/src/ffi.rs` and both layout files), and the hidden
+//! settings of `docs/models.md` (against the constants and files the table names), and
+//! whether a parameter's "What it does" says it is not played yet (against
+//! `fm_core::coverage::status`). Not checked: the "Unit / value labels" and "Model default"
+//! columns, the rest of the "What it does" column and the prose.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+
+use fm_clap::shell::{BUS_ID, PORTS};
+use fm_clap::state;
+use fm_core::coverage;
+use fm_core::params::PARAMS;
+use fm_core::sound::{self, Sound};
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+
+/// The cells of every table row of `path` whose first cell passes `keep`.
+fn rows(path: &str, keep: impl Fn(&str) -> bool) -> Vec<Vec<String>> {
+    fs::read_to_string(path)
+        .unwrap_or_else(|e| panic!("{path}: {e}"))
+        .lines()
+        .filter(|l| l.starts_with('|'))
+        .map(|l| {
+            l.trim()
+                .trim_matches('|')
+                .split('|')
+                .map(|c| c.trim().replace('`', ""))
+                .collect::<Vec<_>>()
+        })
+        .filter(|cells| keep(&cells[0]))
+        .collect()
+}
+
+/// A layout file: its format, version, screen mode, page ids and the parameter ids each page
+/// shows (the file's `"id"` is a page's string id or a parameter's number).
+fn layout(path: &str) -> (String, String, String, Vec<String>, HashMap<u32, Vec<String>>) {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let mut format = String::new();
+    let mut version = String::new();
+    let mut mode = String::new();
+    let mut pages: Vec<String> = Vec::new();
+    let mut ids: HashMap<u32, Vec<String>> = HashMap::new();
+    let mut page = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("\"format\": \"") {
+            format = rest.split('"').next().unwrap_or("").to_string();
+        } else if let Some(rest) = line.strip_prefix("\"version\": ") {
+            version = rest.split([',', ' ']).next().unwrap_or("").to_string();
+        } else if let Some(rest) = line.strip_prefix("\"mode\": \"") {
+            mode = rest.split('"').next().unwrap_or("").to_string();
+        } else if let Some(rest) = line.strip_prefix("\"id\": \"") {
+            page = rest.split('"').next().unwrap_or("").to_string();
+            if !pages.contains(&page) {
+                pages.push(page.clone());
+            }
+        } else if let Some(rest) = line.strip_prefix("\"id\": ") {
+            if let Ok(id) = rest.split([',', ' ']).next().unwrap_or("").parse::<u32>() {
+                let slot = ids.entry(id).or_default();
+                if !slot.contains(&page) {
+                    slot.push(page.clone());
+                }
+            }
+        }
+    }
+    (format, version, mode, pages, ids)
+}
+
+#[test]
+fn parameters_md_matches_the_parameter_list() {
+    let doc = rows("../../docs/parameters.md", |c| c.parse::<u32>().is_ok());
+    let (format, version, mode, pages, ids) = layout("../../Layouts/fm.json");
+    let compact = layout("../../Layouts/fm-compact.json");
+    assert_eq!(
+        (format.as_str(), version.as_str()),
+        ("oscairn.layout", "1"),
+        "Layouts/fm.json: format or version"
+    );
+    assert_eq!(mode, "full", "Layouts/fm.json: screen mode");
+    assert_eq!(compact.2, "compact", "Layouts/fm-compact.json: screen mode");
+    assert_eq!(pages, compact.3, "the two layout files do not have the same pages");
+    assert_eq!(ids, compact.4, "the two layout files put parameters on different pages");
+    let expected: Vec<u32> = PARAMS.iter().map(|p| u32::from(p.id)).chain([BUS_ID]).collect();
+    let got: Vec<u32> = doc.iter().map(|c| c[0].parse().unwrap()).collect();
+    assert_eq!(
+        got, expected,
+        "docs/parameters.md must list every parameter id once, in code order (the core's PARAMS, then the output bus)"
+    );
+    for (p, cells) in PARAMS.iter().zip(&doc) {
+        let id = u32::from(p.id);
+        let name = p.op.map_or(p.name.to_string(), |o| format!("op{}.{}", o + 1, p.name));
+        let module = match (p.op, p.id) {
+            (Some(o), _) => format!("Operator {}", o + 1),
+            (None, 0..100) => "Common".to_string(),
+            (None, 100..200) => "Filter".to_string(),
+            (None, 256..1000) => "Controllers".to_string(),
+            _ => "Part".to_string(),
+        };
+        assert!(
+            cells.len() >= 11,
+            "parameter {id}: the row has {} cells, expected 11",
+            cells.len()
+        );
+        assert_eq!(cells[1], name, "parameter {id}: name");
+        assert_eq!(cells[2], module, "parameter {id} ({name}): module");
+        assert_eq!(cells[3], format!("{}", p.min), "parameter {id} ({name}): min");
+        assert_eq!(cells[4], format!("{}", p.max), "parameter {id} ({name}): max");
+        assert_eq!(cells[5], format!("{}", p.default), "parameter {id} ({name}): default");
+        assert_eq!(cells[6], "yes", "parameter {id} ({name}): stepped");
+        let played = !cells[10].starts_with("Not played yet");
+        assert_eq!(
+            played,
+            coverage::status(p) == coverage::PLAYED,
+            "parameter {id} ({name}): played or not"
+        );
+        let shown = ids.get(&id).map_or("none".to_string(), |v| v.join(", "));
+        assert_eq!(cells[8], shown, "parameter {id} ({name}): pages");
+    }
+    let bus = doc.last().unwrap();
+    assert_eq!(bus[1], "output_bus", "the output bus row: name");
+    assert_eq!(bus[2], "Output", "the output bus row: module");
+    assert_eq!(
+        (bus[3].as_str(), bus[4].as_str(), bus[5].as_str()),
+        ("0", "8", "0"),
+        "the output bus row: min, max, default"
+    );
+    assert_eq!(bus[6], "yes", "the output bus row: stepped");
+}
+
+#[test]
+fn models_md_matches_the_hidden_settings() {
+    let doc = rows("../../docs/models.md", |c| {
+        [
+            "State header",
+            "State size limit",
+            "Sound blob magic",
+            "Sound blob version",
+            "Sound text header",
+            "Sound blob header size",
+            "Output bus id",
+            "Output bus range",
+            "Layout format",
+            "Layout version",
+            "Layout pages",
+            "Layout screen modes",
+            "Layout element kinds",
+        ]
+        .contains(&c)
+    });
+    let names: BTreeSet<&str> = doc.iter().map(|c| c[0].as_str()).collect();
+    let expected: BTreeSet<&str> = [
+        "State header",
+        "State size limit",
+        "Sound blob magic",
+        "Sound blob version",
+        "Sound text header",
+        "Sound blob header size",
+        "Output bus id",
+        "Output bus range",
+        "Layout format",
+        "Layout version",
+        "Layout pages",
+        "Layout screen modes",
+        "Layout element kinds",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(doc.len(), names.len(), "docs/models.md lists a hidden setting twice");
+    assert_eq!(names, expected, "docs/models.md's hidden-settings table and this test list different settings (left: the docs, right: the test)");
+    let value = |name: &str| doc.iter().find(|c| c[0] == name).unwrap()[1].clone();
+    assert_eq!(value("State header"), state::HEADER, "State header");
+    assert_eq!(
+        value("State size limit"),
+        state::MAX_BYTES.to_string(),
+        "State size limit"
+    );
+    assert_eq!(
+        value("Sound blob magic"),
+        String::from_utf8(sound::MAGIC.to_vec()).unwrap(),
+        "Sound blob magic"
+    );
+    assert_eq!(
+        value("Sound blob version"),
+        sound::VERSION.to_string(),
+        "Sound blob version"
+    );
+    assert_eq!(
+        value("Sound blob header size"),
+        Sound::default().blob_len().to_string(),
+        "Sound blob header size"
+    );
+    let text = value("Sound text header");
+    assert!(
+        Sound::from_text(&format!("{text}\n")).is_ok(),
+        "Sound text header: {text} is not the sound text header"
+    );
+    assert!(
+        Sound::from_text(&format!("{text}x\n")).is_err(),
+        "Sound text header: {text} accepts a longer header"
+    );
+    assert_eq!(value("Output bus id"), BUS_ID.to_string(), "Output bus id");
+    assert_eq!(
+        value("Output bus range"),
+        format!("0 to {}", PORTS - 1),
+        "Output bus range"
+    );
+    let (format, version, mode, pages, _) = layout("../../Layouts/fm.json");
+    let compact = layout("../../Layouts/fm-compact.json");
+    assert_eq!(value("Layout format"), format, "Layout format");
+    assert_eq!(value("Layout version"), version, "Layout version");
+    assert_eq!(value("Layout pages"), pages.join(", "), "Layout pages");
+    assert_eq!(
+        value("Layout screen modes"),
+        format!("{mode}, {}", compact.2),
+        "Layout screen modes"
+    );
+    let element_kinds = |path: &str| -> BTreeSet<String> {
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("\"element\": \""))
+            .map(|r| r.split('"').next().unwrap_or("").to_string())
+            .collect()
+    };
+    let kinds = element_kinds("../../Layouts/fm.json");
+    let compact_kinds = element_kinds("../../Layouts/fm-compact.json");
+    assert_eq!(
+        kinds, compact_kinds,
+        "the two layout files do not use the same element kinds"
+    );
+    let documented: BTreeSet<String> = value("Layout element kinds").split(", ").map(str::to_string).collect();
+    assert_eq!(documented, kinds, "Layout element kinds");
+}
