@@ -67,8 +67,27 @@ jobs:
           path: |
             dist/*.clap
 
-  release:
+  # The FANTOM runs the linux-arm64 file: the device image's glibc (2.44) and libstdc++ are newer than the runner's, and the
+  # allowlist check below is the image's own (oscairn docs/plugin-porting.md, "The Linux allowlist"). A device with its own build
+  # (an accelerated one such as fantom0_bmc, once this plugin supports it) is a new job here, needs: build, and a new
+  # entry in the release job's needs; nothing else in this file changes. KICK and later devices are Linux builds too.
+  fantom-0:
     needs: build
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: clap-linux-arm64
+          path: dist
+      - name: The device image's allowlist and glibc ceiling
+        run: |
+          set -euo pipefail
+          python3 tools/release/check_deps.py dist/*.clap linux-arm64
+          echo "fantom-0: dist/*.clap is the linux-arm64 build, within the device image's allowlist and glibc ceiling" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: [build, fantom-0]
     runs-on: ubuntu-24.04
     permissions:
       contents: write   # gh release create
