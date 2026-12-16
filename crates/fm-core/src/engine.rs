@@ -1568,6 +1568,10 @@ pub struct Engine {
     /// A shed fade's and a retrigger fade's share a 16-frame step.
     shed_step: f32,
     retrig_step: f32,
+    /// Active model's envelope attack constants (log2), cached beside `shed_step` so `render_sound`
+    /// never touches the cold `model` field after `budget`.
+    attack_over: f32,
+    attack_start: f32,
     /// The operators' outputs in a step, at each width (each is written before it is read, so
     /// they are never cleared).
     y1: [[[f32; 1]; STEP]; OPS],
@@ -1684,6 +1688,8 @@ impl Engine {
             rate,
             shed_step: (1.0 / steps) as f32,
             retrig_step: (STEP as f64 * 1000.0 / (RETRIGGER_MS * rate)) as f32,
+            attack_over: (laws::ATTACK_OVER_DB * DPD) as f32,
+            attack_start: (laws::ATTACK_START_DB * DPD) as f32,
             y1: [[[0.0; 1]; STEP]; OPS],
             y4: [[[0.0; W]; STEP]; OPS],
             alt: 0,
@@ -1702,10 +1708,7 @@ impl Engine {
     }
 
     fn model_env(&self) -> (f32, f32) {
-        (
-            (self.model.attack_over_db * DPD) as f32,
-            (self.model.attack_start_db * DPD) as f32,
-        )
+        (self.attack_over, self.attack_start)
     }
 
     /// The active instrument model.
@@ -1753,6 +1756,8 @@ impl Engine {
             }
         }
         self.model = model;
+        self.attack_over = (self.model.attack_over_db * DPD) as f32;
+        self.attack_start = (self.model.attack_start_db * DPD) as f32;
         for s in 0..SOUNDS {
             if let Some(d) = self.sounds.get_mut(s) {
                 let sound_raw = d.sound;
@@ -3140,10 +3145,7 @@ impl Engine {
         // what the controllers do (a sound they leave alone skips it)
         let m = self.mods.get(usize::from(sound)).filter(|m| m.on);
         let lfo_speed = m.map_or(p.lfo_speed.1, |m| m.lfo_speed);
-        let env0 = (
-            (self.model.attack_over_db * DPD) as f32,
-            (self.model.attack_start_db * DPD) as f32,
-        );
+        let env0 = (self.attack_over, self.attack_start);
         let c_base = Ctx {
             rate: self.rate,
             shed_step: self.shed_step,
