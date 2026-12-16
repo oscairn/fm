@@ -23,33 +23,26 @@ export component Envelopes inherits OscairnWidget {
     property <length> seg: (root.pw - root.hold) / 4;
     property <length> least: min(20px, root.seg / 4);
     Rectangle { y: root.pt; width: root.pw; height: root.ph; background: Theme.surface; border-width: Theme.hair; border-color: Theme.border; }
-    // A node of operator n's line: j 0 the origin, 1 to 3 the stages' ends, 4 the hold's end, 5 the release's end.
-    pure function px(n: int, j: int) -> length {
-        return j == 0 ? 0px : (j == 1 ? root.least + root.values[n * 9] * (root.seg - root.least)
-            : (j == 2 ? root.seg + root.least + root.values[n * 9 + 2] * (root.seg - root.least)
-            : (j == 3 ? 2 * root.seg + root.least + root.values[n * 9 + 4] * (root.seg - root.least)
-            : (j == 4 ? 3 * root.seg + root.hold
-            : 3 * root.seg + root.hold + root.least + root.values[n * 9 + 6] * (root.seg - root.least)))));
-    }
-    pure function py(n: int, j: int) -> length {
-        return j == 0 ? root.ph : root.ph * (1 - root.values[n * 9 + 8] * root.values[n * 9 + (j == 4 ? 5 : 2 * j - 1)]);
-    }
-    // The lines, each segment a Path boxed to its own ends (a plot-sized Path costs a plot-sized raster): the other operators first,
-    // the chosen one over them.
-    for i in 40: Path {
-        property <int> m: Math.floor(i / 5);
+    // The lines: the other operators first, the chosen one over them.
+    for m in 8: Path {
         property <int> n: m == 7 ? root.sel : (m < root.sel ? m : m + 1);
-        property <int> j: Math.mod(i, 5);
-        property <length> ax: root.px(n, j);
-        property <length> ay: root.py(n, j);
-        property <length> bx: root.px(n, j + 1);
-        property <length> by: root.py(n, j + 1);
+        property <int> b: n * 9;
+        property <float> lv: root.values[b + 8];
+        property <length> x1: root.least + root.values[b] * (root.seg - root.least);
+        property <length> x2: root.seg + root.least + root.values[b + 2] * (root.seg - root.least);
+        property <length> x3: 2 * root.seg + root.least + root.values[b + 4] * (root.seg - root.least);
+        property <length> x4: 3 * root.seg + root.hold + root.least + root.values[b + 6] * (root.seg - root.least);
+        x: 0; y: root.pt; width: root.pw; height: root.ph;
         stroke: n == root.sel ? Theme.operators[n] : Theme.operators[n].with-alpha(0.45);
         stroke-width: n == root.sel ? Theme.stroke * 1.5 : Theme.hair;
-        x: min(ax, bx) - 3px; y: root.pt + min(ay, by) - 3px; width: abs(ax - bx) + 6px; height: abs(ay - by) + 6px;
-        viewbox-x: self.x / 1px; viewbox-y: (self.y - root.pt) / 1px; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
-        MoveTo { x: ax / 1px; y: ay / 1px; }
-        LineTo { x: bx / 1px; y: by / 1px; }
+        viewbox-width: root.pw / 1px;
+        viewbox-height: root.ph / 1px;
+        MoveTo { x: 0; y: root.ph / 1px; }
+        LineTo { x: x1 / 1px; y: (root.ph * (1 - lv * root.values[b + 1])) / 1px; }
+        LineTo { x: x2 / 1px; y: (root.ph * (1 - lv * root.values[b + 3])) / 1px; }
+        LineTo { x: x3 / 1px; y: (root.ph * (1 - lv * root.values[b + 5])) / 1px; }
+        LineTo { x: (3 * root.seg + root.hold) / 1px; y: (root.ph * (1 - lv * root.values[b + 5])) / 1px; }
+        LineTo { x: x4 / 1px; y: (root.ph * (1 - lv * root.values[b + 7])) / 1px; }
     }
     // The chosen operator's handles.
     for s in 4: Rectangle {

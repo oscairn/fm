@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The chosen operator's envelope stages as two rows of cells, Time and Lvl: attack, decay 1, decay 2 and release, each the plugin's own
-// value text with a bar under it. The operator is the page's shared selection ("operator"); each cell is a value stop, so the dial
+// value text with a bar under it. The operator is the page's shared selection ("operator"); each cell is an adjust stop, so the dial
 // reaches it and the knob changes it. Bound, 64 parameters: operator n (0 to 7) at 8 n, then attack time, attack level, decay 1 time and
 // level, decay 2 time and level, release time and level.
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
@@ -8,18 +8,29 @@ import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
 export component Stages inherits OscairnWidget {
     in property <[float]> values;
     in property <[string]> texts;
+    in property <[int]> steps;
     in property <int> selected: -1;
     out property <[Stop]> stops: [
-        { x: (root.capw + 0 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " attack time", kind: "value", index: max(root.selected, 0) * 8 + 0 },
-        { x: (root.capw + 0 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " attack level", kind: "value", index: max(root.selected, 0) * 8 + 1 },
-        { x: (root.capw + 1 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " decay 1 time", kind: "value", index: max(root.selected, 0) * 8 + 2 },
-        { x: (root.capw + 1 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " decay 1 level", kind: "value", index: max(root.selected, 0) * 8 + 3 },
-        { x: (root.capw + 2 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " decay 2 time", kind: "value", index: max(root.selected, 0) * 8 + 4 },
-        { x: (root.capw + 2 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " decay 2 level", kind: "value", index: max(root.selected, 0) * 8 + 5 },
-        { x: (root.capw + 3 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " release time", kind: "value", index: max(root.selected, 0) * 8 + 6 },
-        { x: (root.capw + 3 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " release level", kind: "value", index: max(root.selected, 0) * 8 + 7 }
+        { x: (root.capw + 0 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Attack time", kind: "adjust", index: 0 },
+        { x: (root.capw + 0 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Attack level", kind: "adjust", index: 1 },
+        { x: (root.capw + 1 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Decay 1 time", kind: "adjust", index: 2 },
+        { x: (root.capw + 1 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Decay 1 level", kind: "adjust", index: 3 },
+        { x: (root.capw + 2 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Decay 2 time", kind: "adjust", index: 4 },
+        { x: (root.capw + 2 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Decay 2 level", kind: "adjust", index: 5 },
+        { x: (root.capw + 3 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Release time", kind: "adjust", index: 6 },
+        { x: (root.capw + 3 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Release level", kind: "adjust", index: 7 }
     ];
+    callback begin(int);
+    callback set(int, float);
+    callback end(int);
+    callback adjust(int, int);
     property <int> sel: max(root.selected, 0);
+    // The stops are fixed, the knob's target follows the chosen operator at once.
+    adjust(stop, delta) => {
+        root.begin(root.sel * 8 + stop);
+        root.set(root.sel * 8 + stop, max(0, min(1, root.values[root.sel * 8 + stop] + delta * (root.steps[root.sel * 8 + stop] > 0 ? 1 / root.steps[root.sel * 8 + stop] : 0.01))));
+        root.end(root.sel * 8 + stop);
+    }
     property <[string]> names: ["Attack", "Attack", "Dec 1", "Dec 1", "Dec 2", "Dec 2", "Rel", "Rel"];
     property <[int]> rowof: [0, 1, 0, 1, 0, 1, 0, 1];
     property <[int]> colof: [0, 0, 1, 1, 2, 2, 3, 3];

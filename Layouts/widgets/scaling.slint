@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The chosen operator's key scaling and velocity response as two rows of cells: break point, low and high depth, time key follow, low and
-// high curve, level and pitch velocity. The operator is the page's shared selection ("operator"); each cell is a value stop. Bound, 64
+// high curve, level and pitch velocity. The operator is the page's shared selection ("operator"); each cell is an adjust stop. Bound, 64
 // parameters: operator n (0 to 7) at 8 n, then scaling break, low depth, high depth, low curve, high curve, level velocity, pitch velocity,
 // envelope time key follow.
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
@@ -8,18 +8,29 @@ import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
 export component Scaling inherits OscairnWidget {
     in property <[float]> values;
     in property <[string]> texts;
+    in property <[int]> steps;
     in property <int> selected: -1;
     out property <[Stop]> stops: [
-        { x: (root.capw + 0 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " Break", kind: "value", index: max(root.selected, 0) * 8 + 0 },
-        { x: (root.capw + 1 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " Lo dep", kind: "value", index: max(root.selected, 0) * 8 + 1 },
-        { x: (root.capw + 2 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " Hi dep", kind: "value", index: max(root.selected, 0) * 8 + 2 },
-        { x: (root.capw + 0 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " Lo crv", kind: "value", index: max(root.selected, 0) * 8 + 3 },
-        { x: (root.capw + 1 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " Hi crv", kind: "value", index: max(root.selected, 0) * 8 + 4 },
-        { x: (root.capw + 2 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " Lvl vel", kind: "value", index: max(root.selected, 0) * 8 + 5 },
-        { x: (root.capw + 3 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " Pch vel", kind: "value", index: max(root.selected, 0) * 8 + 6 },
-        { x: (root.capw + 3 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Operator " + (max(root.selected, 0) + 1) + " Time kf", kind: "value", index: max(root.selected, 0) * 8 + 7 }
+        { x: (root.capw + 0 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling break", kind: "adjust", index: 0 },
+        { x: (root.capw + 1 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling low depth", kind: "adjust", index: 1 },
+        { x: (root.capw + 2 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling high depth", kind: "adjust", index: 2 },
+        { x: (root.capw + 0 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling low curve", kind: "adjust", index: 3 },
+        { x: (root.capw + 1 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling high curve", kind: "adjust", index: 4 },
+        { x: (root.capw + 2 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Level velocity", kind: "adjust", index: 5 },
+        { x: (root.capw + 3 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Pitch velocity", kind: "adjust", index: 6 },
+        { x: (root.capw + 3 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Time key follow", kind: "adjust", index: 7 }
     ];
+    callback begin(int);
+    callback set(int, float);
+    callback end(int);
+    callback adjust(int, int);
     property <int> sel: max(root.selected, 0);
+    // The stops are fixed, the knob's target follows the chosen operator at once.
+    adjust(stop, delta) => {
+        root.begin(root.sel * 8 + stop);
+        root.set(root.sel * 8 + stop, max(0, min(1, root.values[root.sel * 8 + stop] + delta * (root.steps[root.sel * 8 + stop] > 0 ? 1 / root.steps[root.sel * 8 + stop] : 0.01))));
+        root.end(root.sel * 8 + stop);
+    }
     property <[string]> names: ["Break", "Lo dep", "Hi dep", "Lo crv", "Hi crv", "Lvl vel", "Pch vel", "Time kf"];
     property <[int]> rowof: [0, 0, 0, 1, 1, 1, 1, 0];
     property <[int]> colof: [0, 1, 2, 0, 1, 2, 3, 3];
