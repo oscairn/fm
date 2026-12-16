@@ -15,16 +15,16 @@
 cache-1 2.4 2.0
 cache-8 0.4 0.3
 cache-25 0.7 0.1
-cache-64 2.8 0.0
-cache-mixed-1 56.7 6.2
-cache-mixed-8 44.1 0.8
-cache-mixed-25 63.6 0.3
-cache-mixed-64 86.9 0.1
+cache-64 2.9 0.0
+cache-mixed-1 54.3 6.2
+cache-mixed-8 40.8 0.8
+cache-mixed-25 59.5 0.3
+cache-mixed-64 83.9 0.1
 # The plugin's shared case (fmhost 3 64 shared: five sounds prepared, one voice in each of three), a
 # voice-block: the data a block touches, which counts on the device, where the plugin's worker shares the
 # second level with many others. 62.7 first-level misses before the lane bits and the shell's limits
 # and bus map stopped reading every lane and slot each block.
-cache-hosted-shared 58.0 0.3
+cache-hosted-shared 46.5 0.3
 # The layout is pinned, not padded: every table the block path reads (the sine, the forms, and the
 # amplitude bend, cutoff and least-Q laws: tables::BLOCK) is one block aligned to the first-level
 # cache's way, and the engine is aligned to it with the voice budget's cold state last (engine.rs).
