@@ -7,6 +7,43 @@
 // level, release time and level, output level.
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
 
+// One envelope segment in its own tight bounding box, so Path rasterizes only the segment's span (and flat segments skip Path altogether).
+component Seg {
+    in property <length> ax;
+    in property <length> ay;
+    in property <length> bx;
+    in property <length> by;
+    in property <length> thick;
+    in property <color> ink;
+    property <length> pad: ceil(thick / 2px) * 1px;
+    property <length> miny: min(ay, by) - pad;
+    property <length> w: max(1px, bx - ax + 2 * pad);
+    property <length> h: max(1px, abs(by - ay) + 2 * pad);
+    property <bool> flat: abs(by - ay) < 0.5px;
+    x: ax - pad;
+    y: miny;
+    width: w;
+    height: h;
+    Rectangle {
+        visible: flat;
+        x: pad;
+        y: (ay + by) / 2 - miny - thick / 2;
+        width: max(1px, bx - ax);
+        height: thick;
+        background: ink;
+    }
+    Path {
+        visible: !flat;
+        width: w;
+        height: h;
+        stroke: ink;
+        stroke-width: thick;
+        fit: preserve;
+        MoveTo { x: pad / 1px; y: (ay - miny) / 1px; }
+        LineTo { x: (bx - ax + pad) / 1px; y: (by - miny) / 1px; }
+    }
+}
+
 export component Envelopes inherits OscairnWidget {
     in property <[float]> values;
     in property <[string]> texts;
@@ -22,27 +59,33 @@ export component Envelopes inherits OscairnWidget {
     property <length> hold: root.pw * 0.14;
     property <length> seg: (root.pw - root.hold) / 4;
     property <length> least: min(20px, root.seg / 4);
-    Rectangle { y: root.pt; width: root.pw; height: root.ph; background: Theme.surface; border-width: Theme.hair; border-color: Theme.border; }
-    // The lines: the other operators first, the chosen one over them.
-    for m in 8: Path {
-        property <int> n: m == 7 ? root.sel : (m < root.sel ? m : m + 1);
-        property <int> b: n * 9;
-        property <float> lv: root.values[b + 8];
-        property <length> x1: root.least + root.values[b] * (root.seg - root.least);
-        property <length> x2: root.seg + root.least + root.values[b + 2] * (root.seg - root.least);
-        property <length> x3: 2 * root.seg + root.least + root.values[b + 4] * (root.seg - root.least);
-        property <length> x4: 3 * root.seg + root.hold + root.least + root.values[b + 6] * (root.seg - root.least);
-        x: 0; y: root.pt; width: root.pw; height: root.ph;
-        stroke: n == root.sel ? Theme.operators[n] : Theme.operators[n].with-alpha(0.45);
-        stroke-width: n == root.sel ? Theme.stroke * 1.5 : Theme.hair;
-        viewbox-width: root.pw / 1px;
-        viewbox-height: root.ph / 1px;
-        MoveTo { x: 0; y: root.ph / 1px; }
-        LineTo { x: x1 / 1px; y: (root.ph * (1 - lv * root.values[b + 1])) / 1px; }
-        LineTo { x: x2 / 1px; y: (root.ph * (1 - lv * root.values[b + 3])) / 1px; }
-        LineTo { x: x3 / 1px; y: (root.ph * (1 - lv * root.values[b + 5])) / 1px; }
-        LineTo { x: (3 * root.seg + root.hold) / 1px; y: (root.ph * (1 - lv * root.values[b + 5])) / 1px; }
-        LineTo { x: x4 / 1px; y: (root.ph * (1 - lv * root.values[b + 7])) / 1px; }
+    Rectangle {
+        y: root.pt; width: root.pw; height: root.ph;
+        background: Theme.surface; border-width: Theme.hair; border-color: Theme.border;
+        clip: true;
+        // The lines: the other operators first, the chosen one over them.
+        for m in 8: Rectangle {
+            property <int> n: m == 7 ? root.sel : (m < root.sel ? m : m + 1);
+            property <int> b: n * 9;
+            property <float> lv: root.values[b + 8];
+            property <color> ink: n == root.sel ? Theme.operators[n] : Theme.operators[n].mix(Theme.surface, 0.45);
+            property <length> thick: n == root.sel ? Theme.stroke * 1.5 : Theme.hair;
+            property <length> x1: root.least + root.values[b] * (root.seg - root.least);
+            property <length> x2: root.seg + root.least + root.values[b + 2] * (root.seg - root.least);
+            property <length> x3: 2 * root.seg + root.least + root.values[b + 4] * (root.seg - root.least);
+            property <length> xh: 3 * root.seg + root.hold;
+            property <length> x4: xh + root.least + root.values[b + 6] * (root.seg - root.least);
+            property <length> y1: root.ph * (1 - lv * root.values[b + 1]);
+            property <length> y2: root.ph * (1 - lv * root.values[b + 3]);
+            property <length> y3: root.ph * (1 - lv * root.values[b + 5]);
+            property <length> y4: root.ph * (1 - lv * root.values[b + 7]);
+            width: root.pw; height: root.ph;
+            Seg { ax: 0; ay: root.ph; bx: x1; by: y1; thick: thick; ink: ink; }
+            Seg { ax: x1; ay: y1; bx: x2; by: y2; thick: thick; ink: ink; }
+            Seg { ax: x2; ay: y2; bx: x3; by: y3; thick: thick; ink: ink; }
+            Rectangle { x: x3; y: y3 - thick / 2; width: max(1px, xh - x3); height: thick; background: ink; }
+            Seg { ax: xh; ay: y3; bx: x4; by: y4; thick: thick; ink: ink; }
+        }
     }
     // The chosen operator's handles.
     for s in 4: Rectangle {
