@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - 'oscairn-v*'
+      - 'v*'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -119,7 +119,7 @@ jobs:
             echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
           else
             # A dry run has no tag: use the version the plugin itself reports.
-            echo "tag=oscairn-v$(python3 tools/release/version.py)" >> "$GITHUB_OUTPUT"
+            echo "tag=v$(python3 tools/release/version.py)" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/download-artifact@v4
         with:
@@ -150,7 +150,7 @@ jobs:
           gh release create "$TAG" \
             --verify-tag \
             --title "$TAG" \
-            --notes "Install from the Catalog in Oscairn (official repository), or download the signed package: https://github.com/oscairn/packages/raw/main/packages/$PACKAGE_ID/${TAG#*-v}.olib (available once this version is imported)." \
+            --notes "Install from the Catalog in Oscairn (official repository), or download the signed package: https://github.com/oscairn/packages/raw/main/packages/$PACKAGE_ID/${TAG#v}.olib (available once this version is imported)." \
             dist/*.clap dist/licenses.tar.gz dist/oscairn-release.json
         env:
           GH_TOKEN: ${{ github.token }}
