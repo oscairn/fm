@@ -150,7 +150,7 @@ parameter takes a default from a model, so every row says No. See
 | 203 | portamento_time | Part | 0 | 127 | 64 | yes | time value 0 to 127 | part | No | Measured rate table every fourth value, straight in log rate between, straight in semitones, in steps of 9.977 ms of a clock shared by every sound (the reference's period; its phase against a note is not known) |
 | 204 | portamento_mode | Part | 0 | 1 | 1 | yes | 0 fingered, 1 full-time | part | No | Fingered, full-time |
 | 205 | portamento_time_mode | Part | 0 | 3 | 0 | yes | 0 to 3 | part | No | Rate 1 keeps the rate |
-| 206 | bend_up | Part | -48 | 24 | 2 | yes | semitones at full bend up, -48 to 24 | part | No | The pitch at full bend up (+8191), whole cents then whole steps, each cut towards 0, every operator, from the event's frame |
+| 206 | bend_up | Part | -48 | 24 | 2 | yes | semitones at full bend up, -48 to 24 | part | No | The pitch at full bend up (+8191), whole cents then whole steps, each cut towards 0, ratio-mode operators only (fixed-mode ones do not follow: measured), from the event's frame |
 | 207 | bend_down | Part | -48 | 24 | -2 | yes | semitones at full bend down, -48 to 24 | part | No | The pitch at full bend down (-8192), as bend_up |
 | 208 | detune | Part | -128 | 127 | 0 | yes | -128 to 127: cents by a measured table, none within 2 of 0 | part | No | Cents, not hertz (the same at every key): measured every eighth value, nothing within 2 of 0, straight between, ratio-mode operators |
 | 209 | note_shift | Part | -48 | 48 | 0 | yes | semitones -48 to 48 | part | No | Whole semitones before the pitch grid |
