@@ -1,0 +1,28 @@
+{
+  "kind": "org.oscairn.fm/model",
+  "version": 1,
+  "id": "org.oscairn.fm.yamaha-fm-x",
+  "name": "Yamaha FM-X",
+  "notes": "Measured Yamaha FM-X level, envelope, feedback, velocity and filter laws: -17.64 dBFS single-carrier reference on routing 1, 17-knot carrier level curve (levels 12-99), 32-knot modulator level curve (levels 6-99, relative to 4 pi rad), carrier self-feedback ratios, and 1.52 dB / 56.3 dB exponential attack rise.",
+  "carrier_full_dbfs": -17.64,
+  "carrier_level_db": [
+    -74.03, -70.67, -69.53, -68.86, -68.61, -65.8, -63.84, -63.38, -61.06,
+    -52.81, -44.84, -37.14, -29.55, -21.99, -14.45, -6.921, 0.0
+  ],
+  "modulator_level_db": [
+    -83.86, -77.63, -71.98, -66.41, -63.35, -60.17, -57.84, -55.5,
+    -53.21, -50.92, -48.63, -46.36, -44.08, -41.81, -39.55, -37.28,
+    -35.02, -32.76, -30.5, -28.24, -25.98, -23.72, -21.46, -19.2,
+    -16.94, -14.68, -12.42, -10.17, -7.909, -5.651, -3.393, -1.132
+  ],
+  "feedback_scale": 1.0,
+  "carrier_feedback": [1.0, 0.18451, 0.18445, 0.18446, 0.18446, 0.18446, 0.18453, 0.18554],
+  "attack_time_scale": 1.0,
+  "decay_time_scale": 1.0,
+  "release_time_scale": 1.0,
+  "attack_over_db": 1.52,
+  "attack_start_db": 56.3,
+  "velocity_scale": 1.0,
+  "filter_cutoff_offset_cents": 0.0,
+  "filter_resonance_scale": 1.0
+}

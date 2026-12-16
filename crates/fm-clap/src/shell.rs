@@ -6,19 +6,25 @@
 //! the audio thread then skips its callbacks, a block of silence, and never waits).
 
 use crate::ffi::{Out, Ports};
+use crate::model::{self, Listed, LoadedModel};
 use crate::state::{Saved, State};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU16, AtomicU32, AtomicU8, Ordering::*};
 use fm_core::engine::{Engine, Event, Kind, Limits, NoteEnd, Prepared, BLOCK, PRESSURE, SOUNDS};
+use fm_core::model::Model;
 use fm_core::params::{index_of, COUNT, PARAMS};
 use fm_core::simd::Native;
 use fm_core::sound::Sound;
 use oscairn_clap_sys::clap_sys::events::*;
+use oscairn_clap_sys::clap_sys::ext::log::{clap_host_log, clap_log_severity, CLAP_LOG_ERROR, CLAP_LOG_WARNING};
+use oscairn_clap_sys::clap_sys::ext::params::{clap_host_params, clap_param_rescan_flags, CLAP_PARAM_RESCAN_VALUES};
 use oscairn_clap_sys::clap_sys::process::*;
 use oscairn_clap_sys::{
     oscairn_voice_budget_context, oscairn_voice_budget_importance, oscairn_voice_budget_least,
     oscairn_voice_budget_note, OSCAIRN_VOICE_BUDGET_SELECTED, OSCAIRN_VOICE_BUDGET_STRUCK,
 };
+use std::ffi::CString;
+use std::path::PathBuf;
 
 /// Stereo output ports: 0 main, n the bus of sounds whose output bus is n.
 pub const PORTS: usize = 9;
@@ -27,8 +33,12 @@ pub const PORTS: usize = 9;
 const OUTS: usize = PORTS + 2;
 /// The output bus parameter's id (the sound parameters' ids are the sound format's, below 10,000).
 pub const BUS_ID: u32 = 10_000;
-/// Parameters: every sound parameter, then the output bus.
-pub const PARAM_COUNT: usize = COUNT + 1;
+/// The instrument model parameter's id.
+pub const MODEL_ID: u32 = 10_001;
+/// Parameters: every sound parameter, then the output bus, then the model selector.
+pub const PARAM_COUNT: usize = COUNT + 2;
+/// `want_model` when no model switch has been requested.
+const NO_MODEL: u32 = u32::MAX;
 /// Notes the instance keeps track of (voices, notes waiting out a key-on delay, mono keys kept).
 const NOTES: usize = 320;
 /// Core events a stretch of a block takes (a stretch ends early before an event that might not fit).
@@ -88,6 +98,31 @@ impl Slot {
     }
 }
 
+/// Wait-free triple buffer carrying a newly loaded [`Model`] from the main thread to the audio
+/// thread without locking or allocating.
+struct ModelSwap {
+    buf: [UnsafeCell<Model>; 3],
+    /// Bits 0..2: slot index; bit 7 (`0x80`): dirty flag (main thread published a newer model).
+    ready: AtomicU8,
+}
+
+impl ModelSwap {
+    fn new() -> ModelSwap {
+        ModelSwap {
+            buf: [
+                UnsafeCell::new(Model::neutral()),
+                UnsafeCell::new(Model::neutral()),
+                UnsafeCell::new(Model::neutral()),
+            ],
+            ready: AtomicU8::new(1),
+        }
+    }
+
+    fn clear_dirty(&self) {
+        self.ready.fetch_and(0x03, AcqRel);
+    }
+}
+
 /// The main thread's.
 pub struct Main {
     pub prepared: [bool; SOUNDS],
@@ -95,6 +130,16 @@ pub struct Main {
     next_id: u32,
     pub rate: f64,
     pub max_frames: u32,
+    /// Host extensions queried at `init`.
+    pub host_params: *const clap_host_params,
+    pub host_log: *const clap_host_log,
+    /// Listed models (`Neutral` at index 0, then discovered `Models/*.json` sorted by `id`).
+    pub models: Vec<Listed>,
+    /// Loaded model index and data.
+    pub model_index: usize,
+    pub model_data: Model,
+    /// Slot of `ModelSwap` currently owned by the main thread.
+    model_write_slot: usize,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -208,6 +253,8 @@ pub struct Audio {
     cost: f64,
     /// Sounds prepared again (each once a stretch at most): the coalescing test's count.
     pub prepares: u64,
+    /// Slot of `ModelSwap` currently owned by the audio thread.
+    model_read_slot: u8,
 }
 
 pub struct Plugin {
@@ -223,6 +270,12 @@ pub struct Plugin {
     pub active: AtomicBool,
     loading: AtomicBool,
     in_audio: AtomicBool,
+    /// Loaded model index and listed model count (readable from either thread).
+    model_index: AtomicU32,
+    model_count: AtomicU32,
+    /// Requested model index from `process` or `flush` (`NO_MODEL` when none).
+    want_model: AtomicU32,
+    model_swap: ModelSwap,
     main: UnsafeCell<Main>,
     audio: UnsafeCell<Audio>,
 }
@@ -265,12 +318,22 @@ impl Plugin {
             active: AtomicBool::new(false),
             loading: AtomicBool::new(false),
             in_audio: AtomicBool::new(false),
+            model_index: AtomicU32::new(0),
+            model_count: AtomicU32::new(1),
+            want_model: AtomicU32::new(NO_MODEL),
+            model_swap: ModelSwap::new(),
             main: UnsafeCell::new(Main {
                 prepared: core::array::from_fn(|i| i == 0),
                 names: core::array::from_fn(|i| if i == 0 { "Default".into() } else { String::new() }),
                 next_id: 1,
                 rate: 48000.0,
                 max_frames: 0,
+                host_params: core::ptr::null(),
+                host_log: core::ptr::null(),
+                models: model::list(&[], &mut Vec::new()),
+                model_index: 0,
+                model_data: Model::neutral(),
+                model_write_slot: 0,
             }),
             audio: UnsafeCell::new(Audio {
                 engine: Engine::new(48000.0),
@@ -301,6 +364,7 @@ impl Plugin {
                 frames: BLOCK as u32,
                 cost: 0.0,
                 prepares: 0,
+                model_read_slot: 2,
             }),
         })
     }
@@ -355,19 +419,171 @@ impl Plugin {
         let m = unsafe { self.main() };
         (m.rate, m.max_frames) = (rate, max_frames);
         let prepared = m.prepared;
+        let model_data = m.model_data;
+        self.model_swap.clear_dirty();
         self.exclusive(|a| {
             a.engine = Engine::new(rate);
+            a.engine.set_model(model_data);
             for (s, slot) in self
                 .slots
                 .iter()
                 .enumerate()
                 .filter(|(s, _)| prepared.get(*s) == Some(&true))
             {
-                a.engine.set_sound(s, &Prepared::new(&slot.sound()));
+                a.engine
+                    .set_sound(s, &Prepared::new_with_model(&slot.sound(), &model_data));
                 slot.fresh.store(false, Relaxed);
             }
             self.silence(a);
         });
+    }
+
+    // ---- models --------------------------------------------------------------------------------
+
+    /// Main thread: log a message via `CLAP_EXT_LOG` or stderr.
+    fn log(&self, severity: clap_log_severity, msg: &str) {
+        let m = unsafe { self.main() };
+        let log_fn = unsafe { m.host_log.as_ref() }.and_then(|l| l.log);
+        match (log_fn, CString::new(msg)) {
+            (Some(log_fn), Ok(text)) => unsafe { log_fn(self.host, severity, text.as_ptr()) },
+            _ => eprintln!("Oscairn FM: {msg}"),
+        }
+    }
+
+    /// Main thread: ask the host to re-read parameter info/values.
+    fn rescan(&self, flags: clap_param_rescan_flags) {
+        let m = unsafe { self.main() };
+        if let Some(rescan) = unsafe { m.host_params.as_ref() }.and_then(|h| h.rescan) {
+            unsafe { rescan(self.host, flags) };
+        }
+    }
+
+    /// Main thread: record host extensions and discover models in `folders`.
+    pub fn init_models(
+        &self,
+        host_params: *const clap_host_params,
+        host_log: *const clap_host_log,
+        folders: &[PathBuf],
+    ) {
+        let m = unsafe { self.main() };
+        m.host_params = host_params;
+        m.host_log = host_log;
+        let mut refused = Vec::new();
+        m.models = model::list(folders, &mut refused);
+        self.model_count.store(m.models.len() as u32, Relaxed);
+        for reason in refused {
+            self.log(CLAP_LOG_WARNING, &format!("FM model refused: {reason}"));
+        }
+    }
+
+    /// Number of listed models (at least 1: `Neutral`).
+    pub fn model_count(&self) -> u32 {
+        self.model_count.load(Relaxed).max(1)
+    }
+
+    /// Currently loaded model index.
+    pub fn model_index(&self) -> u32 {
+        self.model_index.load(Relaxed)
+    }
+
+    /// Main thread: display name of listed model `index`.
+    pub fn model_name(&self, index: usize) -> Option<String> {
+        let m = unsafe { self.main() };
+        m.models.get(index).map(|l| l.name.clone())
+    }
+
+    /// Main thread: resolve a model name, id, or numeric index to its listed index.
+    pub fn model_index_from_text(&self, text: &str) -> Option<usize> {
+        let m = unsafe { self.main() };
+        if let Some(i) = m
+            .models
+            .iter()
+            .position(|l| l.name.eq_ignore_ascii_case(text) || l.id == text)
+        {
+            return Some(i);
+        }
+        text.parse::<usize>().ok().filter(|&i| i < m.models.len())
+    }
+
+    /// Audio or main thread: record a requested model index and ask the host for `on_main_thread`.
+    fn ask_for_model(&self, index: u32) {
+        self.want_model.store(index, Relaxed);
+        if let Some(cb) = unsafe { self.host.as_ref() }.and_then(|h| h.request_callback) {
+            unsafe { cb(self.host) };
+        }
+    }
+
+    /// Main thread: publish `model` to the audio thread via the wait-free triple buffer.
+    fn publish_model(&self, model: Model) {
+        let m = unsafe { self.main() };
+        if let Some(cell) = self.model_swap.buf.get(m.model_write_slot) {
+            // SAFETY: `m.model_write_slot` is exclusively owned by the main thread.
+            unsafe { *cell.get() = model };
+            let prev = self.model_swap.ready.swap((m.model_write_slot as u8) | 0x80, AcqRel);
+            m.model_write_slot = usize::from(prev & 0x03);
+        }
+    }
+
+    /// Audio thread: take any model published by the main thread before processing the block.
+    fn take_model(&self, a: &mut Audio) {
+        if self.model_swap.ready.load(Acquire) & 0x80 != 0 {
+            let prev = self.model_swap.ready.swap(a.model_read_slot, AcqRel);
+            a.model_read_slot = prev & 0x03;
+            if let Some(cell) = self.model_swap.buf.get(usize::from(a.model_read_slot)) {
+                // SAFETY: `a.model_read_slot` is exclusively owned by the audio thread.
+                let m = unsafe { *cell.get() };
+                a.engine.set_model(m);
+            }
+        }
+    }
+
+    /// Main thread: apply any model requested from `process` or `flush`.
+    pub fn apply_wanted_model(&self) {
+        let want = self.want_model.swap(NO_MODEL, Relaxed);
+        if want != NO_MODEL {
+            let _ = self.select_model(want as usize);
+        }
+    }
+
+    /// Main thread: read and validate listed model `index` and hand it to the engine.
+    pub fn select_model(&self, index: usize) -> Result<(), String> {
+        let m = unsafe { self.main() };
+        let loaded = match m.models.get(index) {
+            None => Err(format!("there is no FM model {index}")),
+            Some(Listed { path: None, .. }) => Ok(LoadedModel::built_in()),
+            Some(Listed {
+                path: Some(path), id, ..
+            }) => model::read(path).and_then(|lm| {
+                if &lm.id == id {
+                    Ok(lm)
+                } else {
+                    Err(format!(
+                        "{}: its id changed to {} since it was listed",
+                        path.display(),
+                        lm.id
+                    ))
+                }
+            }),
+        };
+        let lm = match loaded {
+            Ok(lm) => lm,
+            Err(e) => {
+                self.log(CLAP_LOG_ERROR, &format!("FM model refused: {e}"));
+                self.model_index.store(m.model_index as u32, Relaxed);
+                self.rescan(CLAP_PARAM_RESCAN_VALUES);
+                return Err(e);
+            }
+        };
+        m.model_index = index;
+        m.model_data = lm.model;
+        self.model_index.store(index as u32, Relaxed);
+        if self.active.load(Relaxed) {
+            self.publish_model(lm.model);
+        } else {
+            self.model_swap.clear_dirty();
+            self.exclusive(|a| a.engine.set_model(lm.model));
+        }
+        Ok(())
     }
 
     /// Every note ends at once and silently (CLAP reset: no NOTE_END for them afterwards).
@@ -423,7 +639,7 @@ impl Plugin {
         m.next_id = id.checked_add(1)?;
         slot.store(sound, bus);
         // SAFETY: a free slot: the audio thread reads `prep` only after a selection of it
-        unsafe { *slot.prep.get() = Prepared::new(sound) };
+        unsafe { *slot.prep.get() = Prepared::new_with_model(sound, &m.model_data) };
         slot.fresh.store(true, Release);
         slot.id.store(id, Relaxed);
         *m.prepared.get_mut(s)? = true;
@@ -509,9 +725,15 @@ impl Plugin {
     /// the main bus).
     pub fn save(&self, only: Option<usize>) -> Option<Vec<u8>> {
         let m = unsafe { self.main() };
+        let model = if m.model_index == 0 {
+            None
+        } else {
+            m.models.get(m.model_index).map(|l| l.id.clone())
+        };
         let mut st = State {
             sounds: Default::default(),
             selected: [0; 16],
+            model,
         };
         for (s, saved) in st.sounds.iter_mut().enumerate() {
             let slot = self.slots.get(s)?;
@@ -538,6 +760,47 @@ impl Plugin {
     /// Main thread: loads a whole state; the notes sounding end (their NOTE_ENDs at the next block).
     pub fn load(&self, st: State) {
         let m = unsafe { self.main() };
+        let (target_idx, target_model) = match st.model.as_deref() {
+            None | Some(model::BUILT_IN_ID) => (0usize, Model::neutral()),
+            Some(id) => match m.models.iter().position(|l| l.id == id) {
+                Some(idx) => match m.models.get(idx).and_then(|l| l.path.as_deref()) {
+                    Some(path) => match model::read(path) {
+                        Ok(lm) if lm.id == id => (idx, lm.model),
+                        Ok(lm) => {
+                            self.log(
+                                CLAP_LOG_WARNING,
+                                &format!(
+                                    "FM model {id} refused ({}: id changed to {}); falling back to Neutral",
+                                    path.display(),
+                                    lm.id
+                                ),
+                            );
+                            (0, Model::neutral())
+                        }
+                        Err(e) => {
+                            self.log(
+                                CLAP_LOG_WARNING,
+                                &format!("FM model {id} refused ({e}); falling back to Neutral"),
+                            );
+                            (0, Model::neutral())
+                        }
+                    },
+                    None => (0, Model::neutral()),
+                },
+                None => {
+                    self.log(
+                        CLAP_LOG_WARNING,
+                        &format!("FM model {id} is not installed; falling back to Neutral"),
+                    );
+                    (0, Model::neutral())
+                }
+            },
+        };
+        m.model_index = target_idx;
+        m.model_data = target_model;
+        self.model_index.store(target_idx as u32, Relaxed);
+        self.want_model.store(NO_MODEL, Relaxed);
+        self.model_swap.clear_dirty();
         self.exclusive(|a| {
             // queued selections are dropped with their pins (the slots' counts are set below)
             self.tail.store(self.head.load(Acquire), Release);
@@ -547,13 +810,14 @@ impl Plugin {
             }
             self.silence(a);
             a.owed_n = owed;
+            a.engine.set_model(target_model);
             for (s, (saved, slot)) in st.sounds.iter().zip(&self.slots).enumerate() {
                 let (sound, bus, name) = saved
                     .as_ref()
                     .map_or((Sound::default(), 0, ""), |v| (v.sound, v.bus, &v.name));
                 slot.store(&sound, bus);
                 slot.fresh.store(false, Relaxed);
-                a.engine.set_sound(s, &Prepared::new(&sound));
+                a.engine.set_sound(s, &Prepared::new_with_model(&sound, &target_model));
                 let id = if s == 0 { 0 } else { m.next_id };
                 if saved.is_some() && s > 0 {
                     m.next_id = m.next_id.saturating_add(1);
@@ -599,8 +863,11 @@ impl Plugin {
 
     // ---- parameters ----------------------------------------------------------------------------
 
-    /// A parameter's value as the host sees it: channel 0's sound's.
+    /// A parameter's value as the host sees it: channel 0's sound's (or the instance's model).
     pub fn value(&self, id: u32) -> Option<f64> {
+        if id == MODEL_ID {
+            return Some(f64::from(self.model_index.load(Relaxed)));
+        }
         let slot = self.slots.get(self.selected(0))?;
         if id == BUS_ID {
             return Some(f64::from(slot.bus.load(Relaxed)));
@@ -611,6 +878,13 @@ impl Plugin {
 
     /// A PARAM_VALUE for the sound `channel` selects (-1: every sound some channel selects).
     fn param(&self, a: &mut Audio, id: u32, channel: i16, value: f64) {
+        if id == MODEL_ID {
+            let max = self.model_count.load(Relaxed).saturating_sub(1).min(i16::MAX as u32) as i16;
+            if let Some(v) = raw(value, 0, max) {
+                self.ask_for_model(v as u32);
+            }
+            return;
+        }
         let targets = if (0..16).contains(&channel) {
             a.selected.get(channel as usize).map_or(0, |&s| bit(s))
         } else {
@@ -687,6 +961,7 @@ impl Plugin {
             -1
         };
         let ring = core::mem::replace(&mut a.ring, core::ptr::null());
+        self.take_model(a);
         self.apply_selections(a, out.as_ref());
         for &(id, channel, key) in a.owed.iter().take(a.owed_n) {
             if let Some(o) = &out {
@@ -1097,10 +1372,12 @@ mod tests {
     fn parameter_ids_are_unique_and_the_bus_is_apart() {
         let mut ids: Vec<u32> = PARAMS.iter().map(|p| u32::from(p.id)).collect();
         ids.push(BUS_ID);
+        ids.push(MODEL_ID);
         let n = ids.len();
         ids.sort_unstable();
         ids.dedup();
         assert_eq!((ids.len(), n), (PARAM_COUNT, PARAM_COUNT));
         assert!(PARAMS.iter().all(|p| u32::from(p.id) < BUS_ID));
+        const { assert!(BUS_ID < MODEL_ID) };
     }
 }

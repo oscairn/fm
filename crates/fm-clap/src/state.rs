@@ -3,6 +3,7 @@
 //! output bus and its sound in the core's text form, and the sound each MIDI channel selects. The
 //! same text is the CLAP state, the sound-contexts snapshot and a sound saved alone. Main thread.
 
+use crate::model;
 use fm_core::engine::SOUNDS;
 use fm_core::sound::Sound;
 
@@ -21,11 +22,13 @@ pub struct Saved {
     pub sound: Sound,
 }
 
-/// A whole state: the sounds by slot (slot 0 always present) and each channel's slot.
+/// A whole state: the sounds by slot (slot 0 always present), each channel's slot, and the
+/// optional non-default model id (`None` is the built-in `Neutral` model).
 #[derive(Clone, PartialEq, Debug)]
 pub struct State {
     pub sounds: [Option<Saved>; SOUNDS],
     pub selected: [u8; 16],
+    pub model: Option<String>,
 }
 
 /// The text of `s`.
@@ -33,6 +36,9 @@ pub fn write(s: &State) -> Option<Vec<u8>> {
     let mut out = format!("{HEADER}\nselected").into_bytes();
     for c in s.selected {
         out.extend_from_slice(format!(" {c}").as_bytes());
+    }
+    if let Some(id) = s.model.as_deref().filter(|id| *id != model::BUILT_IN_ID) {
+        out.extend_from_slice(format!("\nmodel {id}").as_bytes());
     }
     let mut text = vec![0u8; SOUND_TEXT];
     for (slot, saved) in s.sounds.iter().enumerate() {
@@ -69,7 +75,19 @@ pub fn read(text: &str) -> Result<State, String> {
         return Err(bad(n, "more than 16 channels"));
     }
     let mut sounds: [Option<Saved>; SOUNDS] = Default::default();
+    let mut model_id: Option<String> = None;
+    let mut seen_sound = false;
     while let Some((n, line)) = lines.next() {
+        if !seen_sound && model_id.is_none() {
+            if let Some(rest) = line.strip_prefix("model ") {
+                if !model::is_valid_id(rest) {
+                    return Err(bad(n, "a model id"));
+                }
+                model_id = Some(rest.to_string());
+                continue;
+            }
+        }
+        seen_sound = true;
         let mut w = line.splitn(5, ' ');
         let (Some("sound"), Some(slot), Some("bus"), Some(bus), name) =
             (w.next(), w.next(), w.next(), w.next(), w.next())
@@ -113,7 +131,11 @@ pub fn read(text: &str) -> Result<State, String> {
     {
         return Err("a channel selects no sound".into());
     }
-    Ok(State { sounds, selected })
+    Ok(State {
+        sounds,
+        selected,
+        model: model_id,
+    })
 }
 
 #[cfg(test)]
@@ -136,10 +158,24 @@ mod tests {
         });
         let mut selected = [0; 16];
         selected[5] = 3;
-        let s = State { sounds, selected };
+        let s = State {
+            sounds,
+            selected,
+            model: None,
+        };
         let text = String::from_utf8(write(&s).unwrap()).unwrap();
+        assert!(!text.contains("\nmodel "), "Neutral model must be omitted from state");
         assert_eq!(read(&text), Ok(s.clone()));
         assert_eq!(write(&read(&text).unwrap()).unwrap(), text.as_bytes(), "deterministic");
+
+        let mut with_model = s.clone();
+        with_model.model = Some("org.oscairn.fm.yamaha-fm-x".into());
+        let text_m = String::from_utf8(write(&with_model).unwrap()).unwrap();
+        assert!(text_m.contains("\nmodel org.oscairn.fm.yamaha-fm-x\n"));
+        assert_eq!(read(&text_m), Ok(with_model));
+        assert!(read(&text_m.replace("org.oscairn.fm.yamaha-fm-x", "bad/id")).is_err());
+        assert!(read(&text_m.replace("org.oscairn.fm.yamaha-fm-x", "")).is_err());
+
         for broken in [
             text.replace("fm-state 1", "fm-state 2"),
             text.replace("selected 0 0 0 0 0 3", "selected 0 0 0 0 0 4"),

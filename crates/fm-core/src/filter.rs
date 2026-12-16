@@ -11,6 +11,7 @@
 
 use crate::engine::STEP;
 use crate::laws::{self, interpolate};
+use crate::model::Model;
 use crate::params::{Common, Filter as P, Part};
 use crate::simd::{scalar, F4, W};
 use crate::sound::Sound;
@@ -365,6 +366,7 @@ pub struct Laws {
     value: f32,
     resonance: i32,
     q: f32,
+    cutoff_scale: f32,
     hz: [f32; 2],
     width: [f32; 2],
     ratio2: f32,
@@ -415,8 +417,13 @@ struct Note {
 }
 
 impl Laws {
-    /// From the sound `s` and its sound LFO destinations (number, depth).
+    /// From the sound `s` and its sound LFO destinations (number, depth), using the built-in model.
     pub fn new(s: &Sound, dests: &[(i32, i32); 3]) -> Laws {
+        Laws::new_with_model(s, dests, &Model::neutral())
+    }
+
+    /// From the sound `s`, its sound LFO destinations (number, depth) and the active [`Model`].
+    pub fn new_with_model(s: &Sound, dests: &[(i32, i32); 3], model: &Model) -> Laws {
         let g = |i: usize| i32::from(s.get(i));
         let f = |k: P| g(k as usize);
         let fi = |k: P, i: usize| g((k as usize).wrapping_add(i));
@@ -444,7 +451,8 @@ impl Laws {
             pan_on: false,
             value: value as f32,
             resonance,
-            q: q(resonance) as f32,
+            q: (q(resonance) * model.filter_resonance_scale) as f32,
+            cutoff_scale: laws::exp2(model.filter_cutoff_offset_cents / 1200.0) as f32,
             hz: [0.0; 2],
             width: [hi as f32, lo as f32],
             ratio2: if kind == Kind::Lp18S {
@@ -498,9 +506,10 @@ impl Laws {
     /// value moved by `values`.
     fn cutoffs(&self, values: f32) -> [f32; 2] {
         let v = self.value + values;
+        let s = self.cutoff_scale;
         match self.kind {
-            Kind::BpWide => [cutoff_hz(v + self.width[0]), cutoff_hz(v - self.width[1])],
-            _ => [cutoff_hz(v), 0.0],
+            Kind::BpWide => [cutoff_hz(v + self.width[0]) * s, cutoff_hz(v - self.width[1]) * s],
+            _ => [cutoff_hz(v) * s, 0.0],
         }
     }
 

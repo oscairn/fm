@@ -9,6 +9,8 @@
 )]
 
 mod ffi;
+mod json;
+pub mod model;
 pub mod shell;
 pub mod state;
 #[cfg(test)]

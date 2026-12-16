@@ -4,18 +4,18 @@
 //! The CLAP types are clap-sys 0.5.0's, the platform's extensions those of its pre-generated
 //! bindings (`oscairn-clap-sys`, built on the same clap-sys types: no casts between them).
 
-use crate::shell::{Audio, Plugin, BUS_ID, PARAM_COUNT, PORTS};
+use crate::shell::{Audio, Plugin, BUS_ID, MODEL_ID, PARAM_COUNT, PORTS};
 use crate::state;
 use core::ffi::{c_char, c_void, CStr};
 use core::sync::atomic::Ordering::Relaxed;
 use fm_core::engine::{Written, BLOCK, SOUNDS};
-use fm_core::params::{index_of, PARAMS};
+use fm_core::params::{index_of, COUNT, PARAMS};
 use fm_core::sound::Sound;
 use oscairn_clap_sys::clap_sys::{
     audio_buffer::clap_audio_buffer,
     entry::clap_plugin_entry,
     events::*,
-    ext::{audio_ports::*, audio_ports_activation::*, note_ports::*, params::*, state::*},
+    ext::{audio_ports::*, audio_ports_activation::*, log::*, note_ports::*, params::*, state::*},
     factory::plugin_factory::*,
     host::clap_host,
     id::{clap_id, CLAP_INVALID_ID},
@@ -26,6 +26,8 @@ use oscairn_clap_sys::clap_sys::{
     version::CLAP_VERSION,
 };
 use oscairn_clap_sys::*;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 pub const PLUGIN_ID: &CStr = c"org.oscairn.fm";
 pub const PLUGIN_NAME: &CStr = c"Oscairn FM";
@@ -368,9 +370,77 @@ fn read_all(s: *const clap_istream) -> Option<String> {
     String::from_utf8(data).ok()
 }
 
+/// The plugin file's path, from `clap_entry.init`: model files beside the bundle are searched
+/// when running under a host without `oscairn.assets`.
+static PLUGIN_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// Asset libraries searched for `Models/*.json` under `oscairn.assets`: the plugin's own models,
+/// then the user's models.
+const MODEL_LIBRARIES: [(&CStr, &CStr); 2] = [
+    (c"org.oscairn.fm.models", c"1.0.0"),
+    (c"org.oscairn.fm.user-models", c""),
+];
+
+/// Extension ids of `oscairn.assets` drafts that provide `library_root` (drafts 2 to 4).
+const OSCAIRN_ASSETS_IDS: [&CStr; 3] = [
+    ids::OSCAIRN_EXT_ASSETS,
+    ids::OSCAIRN_EXT_ASSETS_DRAFT_3,
+    ids::OSCAIRN_EXT_ASSETS_DRAFT_2,
+];
+
+/// Folders to search for `Models/*.json`: under a host with `oscairn.assets`, the `Models` folder
+/// of each installed library in `MODEL_LIBRARIES`; otherwise `Oscairn FM/Models` and `Models`
+/// beside the `.clap` bundle.
+fn model_folders(host: *const clap_host) -> Vec<PathBuf> {
+    let get = unsafe { host.as_ref() }.and_then(|h| h.get_extension);
+    let assets = get.and_then(|get| {
+        OSCAIRN_ASSETS_IDS
+            .iter()
+            .map(|id| unsafe { get(host, id.as_ptr()) }.cast::<oscairn_host_assets>())
+            .find(|p| !p.is_null())
+    });
+    match assets.and_then(|a| unsafe { (*a).library_root }) {
+        Some(library_root) => MODEL_LIBRARIES
+            .iter()
+            .filter_map(|(id, version)| {
+                let mut path = [0 as c_char; 4096];
+                let found = unsafe {
+                    library_root(
+                        host.cast(),
+                        id.as_ptr(),
+                        version.as_ptr(),
+                        path.as_mut_ptr(),
+                        path.len() as u32,
+                    )
+                };
+                if !found {
+                    return None;
+                }
+                let root = unsafe { CStr::from_ptr(path.as_ptr()) }.to_str().ok()?;
+                Some(PathBuf::from(root).join("Models"))
+            })
+            .collect(),
+        None if assets.is_some() => Vec::new(),
+        None => PLUGIN_PATH
+            .get()
+            .and_then(|p| p.parent())
+            .map(|d| vec![d.join("Oscairn FM").join("Models"), d.join("Models")])
+            .unwrap_or_default(),
+    }
+}
+
 // ---- the plugin ---------------------------------------------------------------------------------
 
-unsafe extern "C" fn init(_: *const clap_plugin) -> bool {
+unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
+    let s = unsafe { this(p) };
+    let mut host_params: *const clap_host_params = core::ptr::null();
+    let mut host_log: *const clap_host_log = core::ptr::null();
+    if let Some(get) = unsafe { s.host.as_ref() }.and_then(|h| h.get_extension) {
+        host_params = unsafe { get(s.host, CLAP_EXT_PARAMS.as_ptr()) }.cast();
+        host_log = unsafe { get(s.host, CLAP_EXT_LOG.as_ptr()) }.cast();
+    }
+    let folders = model_folders(s.host);
+    s.init_models(host_params, host_log, &folders);
     true
 }
 
@@ -418,7 +488,9 @@ unsafe extern "C" fn process(p: *const clap_plugin, pr: *const clap_process) -> 
     }
 }
 
-unsafe extern "C" fn on_main_thread(_: *const clap_plugin) {}
+unsafe extern "C" fn on_main_thread(p: *const clap_plugin) {
+    unsafe { this(p) }.apply_wanted_model();
+}
 
 unsafe extern "C" fn get_extension(_: *const clap_plugin, id: *const c_char) -> *const c_void {
     let Some(id) = (!id.is_null()).then(|| unsafe { CStr::from_ptr(id) }) else {
@@ -538,24 +610,30 @@ unsafe extern "C" fn params_count(_: *const clap_plugin) -> u32 {
     PARAM_COUNT as u32
 }
 
-unsafe extern "C" fn params_info(_: *const clap_plugin, i: u32, info: *mut clap_param_info) -> bool {
+unsafe extern "C" fn params_info(p: *const clap_plugin, i: u32, info: *mut clap_param_info) -> bool {
     let Some(info) = (unsafe { info.as_mut() }) else {
         return false;
     };
     let flags = CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED;
     let (id, name, module, min, max, def) = match PARAMS.get(i as usize) {
-        Some(p) => {
-            let module = match (p.op, p.id) {
+        Some(param) => {
+            let module = match (param.op, param.id) {
                 (Some(o), _) => format!("Operator {}", o + 1),
                 (None, 0..100) => "Common".into(),
                 (None, 100..200) => "Filter".into(),
                 (None, 256..1000) => "Controllers".into(),
                 _ => "Part".into(),
             };
-            let name = p.op.map_or(p.name.to_string(), |o| format!("op{}.{}", o + 1, p.name));
-            (u32::from(p.id), name, module, p.min, p.max, p.default)
+            let name = param
+                .op
+                .map_or(param.name.to_string(), |o| format!("op{}.{}", o + 1, param.name));
+            (u32::from(param.id), name, module, param.min, param.max, param.default)
         }
-        None if i as usize == PARAM_COUNT - 1 => (BUS_ID, "output_bus".into(), "Output".into(), 0, 8, 0),
+        None if i as usize == COUNT => (BUS_ID, "output_bus".into(), "Output".into(), 0, 8, 0),
+        None if i as usize == COUNT + 1 => {
+            let max = unsafe { this(p) }.model_count().saturating_sub(1).min(i16::MAX as u32) as i16;
+            (MODEL_ID, "model".into(), "Model".into(), 0, max, 0)
+        }
         None => return false,
     };
     info.id = id;
@@ -578,17 +656,31 @@ unsafe extern "C" fn params_value(p: *const clap_plugin, id: clap_id, value: *mu
 }
 
 fn known(id: clap_id) -> bool {
-    id == BUS_ID || u16::try_from(id).ok().and_then(index_of).is_some()
+    id == BUS_ID || id == MODEL_ID || u16::try_from(id).ok().and_then(index_of).is_some()
 }
 
-unsafe extern "C" fn params_to_text(_: *const clap_plugin, id: clap_id, v: f64, out: *mut c_char, n: u32) -> bool {
+unsafe extern "C" fn params_to_text(p: *const clap_plugin, id: clap_id, v: f64, out: *mut c_char, n: u32) -> bool {
     if !known(id) || out.is_null() || n == 0 || !v.is_finite() {
         return false;
     }
-    let t = match v.round() as i64 {
-        0 if id == BUS_ID => "Main".to_string(),
-        b if id == BUS_ID => format!("Bus {b}"),
-        x => x.to_string(),
+    let t = if id == MODEL_ID {
+        if p.is_null() {
+            return false;
+        }
+        let idx = v.round();
+        if idx < 0.0 {
+            return false;
+        }
+        let Some(name) = unsafe { this(p) }.model_name(idx as usize) else {
+            return false;
+        };
+        name
+    } else {
+        match v.round() as i64 {
+            0 if id == BUS_ID => "Main".to_string(),
+            b if id == BUS_ID => format!("Bus {b}"),
+            x => x.to_string(),
+        }
     };
     copy(t.as_bytes(), unsafe {
         core::slice::from_raw_parts_mut(out, n as usize)
@@ -596,11 +688,21 @@ unsafe extern "C" fn params_to_text(_: *const clap_plugin, id: clap_id, v: f64, 
     true
 }
 
-unsafe extern "C" fn params_from_text(_: *const clap_plugin, id: clap_id, t: *const c_char, v: *mut f64) -> bool {
+unsafe extern "C" fn params_from_text(p: *const clap_plugin, id: clap_id, t: *const c_char, v: *mut f64) -> bool {
     let (Some(t), Some(v)) = (unsafe { text(t) }, unsafe { v.as_mut() }) else {
         return false;
     };
     let t = t.trim();
+    if id == MODEL_ID {
+        if p.is_null() {
+            return false;
+        }
+        let Some(idx) = unsafe { this(p) }.model_index_from_text(t) else {
+            return false;
+        };
+        *v = idx as f64;
+        return true;
+    }
     let x = match t {
         "Main" if id == BUS_ID => Some(0.0),
         _ => t.strip_prefix("Bus ").unwrap_or(t).parse::<f64>().ok(),
@@ -719,6 +821,7 @@ unsafe extern "C" fn contexts_prepare(
         unsafe { core::slice::from_raw_parts(values, count as usize) }
     };
     let mut bus = 0u8;
+    let model_count = unsafe { this(p) }.model_count();
     for v in values {
         let whole = v.value.is_finite() && v.value.fract() == 0.0;
         let ok = match u16::try_from(v.id) {
@@ -726,6 +829,7 @@ unsafe extern "C" fn contexts_prepare(
                 bus = v.value as u8;
                 true
             }
+            _ if v.id == MODEL_ID && whole && (0.0..f64::from(model_count)).contains(&v.value) => true,
             Ok(id) => whole && sound.set(id, v.value as i16).is_ok(),
             Err(_) => false,
         };
@@ -837,7 +941,8 @@ unsafe extern "C" fn snapshot_values(
         .iter()
         .zip(&slot.values)
         .map(|(p, v)| (u32::from(p.id), f64::from(v.load(Relaxed))))
-        .chain(core::iter::once((BUS_ID, f64::from(slot.bus.load(Relaxed)))));
+        .chain(core::iter::once((BUS_ID, f64::from(slot.bus.load(Relaxed)))))
+        .chain(core::iter::once((MODEL_ID, f64::from(s.model_index()))));
     for (o, (id, value)) in out.iter_mut().zip(all) {
         *o = oscairn_sound_parameter { id, value };
     }
@@ -1078,7 +1183,10 @@ static FACTORY: clap_plugin_factory = clap_plugin_factory {
     create_plugin: Some(factory_create),
 };
 
-unsafe extern "C" fn entry_init(_: *const c_char) -> bool {
+unsafe extern "C" fn entry_init(path: *const c_char) -> bool {
+    if let Some(p) = unsafe { text(path) } {
+        let _ = PLUGIN_PATH.set(PathBuf::from(p));
+    }
     true
 }
 
