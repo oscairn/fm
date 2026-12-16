@@ -894,9 +894,15 @@ mod tests {
                 );
             }
         }
-        // not measured: type 5 (its held and swept readings disagree), any member of type 2 not
-        // probed, other banks
-        assert_eq!(curve(0, 5, 0, 0), None);
+        // type 5 (round 6, 2026-12-15) is 512 + 512 sin (2 pi x), x the knot position over 1024: a full
+        // sine over the wheel, 512 at both ends (round 5's held readings were absolute cents, its sweep's
+        // relative to the first value, which is where the two seemed to disagree)
+        let sine = |w: u8| at(5, 0, 0, w);
+        assert!([sine(0), sine(32), sine(64), sine(96), sine(127)]
+            .iter()
+            .zip([512.0, 1024.0, 512.0, 0.0, 512.0])
+            .all(|(got, want)| (got - want).abs() <= 3.0));
+        // not measured: any member of type 2 not probed, other banks
         assert_eq!(curve(0, 2, 1, 1), None);
         assert_eq!(curve(1, 0, 8, 0), None);
     }
