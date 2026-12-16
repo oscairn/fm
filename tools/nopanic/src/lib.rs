@@ -6,6 +6,7 @@
 #![no_std]
 
 use fm_core::engine::{Engine, Event, Kind, Limits, Prepared, SOUNDS};
+use fm_core::model::Model;
 use fm_core::simd::Native;
 use fm_core::sound::Sound;
 use fm_core::spike::{self, Form, Layout, Routing, BLOCK};
@@ -70,6 +71,9 @@ pub extern "C" fn fm_nopanic_engine(
     out: &mut [[f32; BLOCK]; 2],
 ) -> u32 {
     let mut s = Sound::default();
+    if pick & 1 != 0 {
+        s.set_model(Model::YamahaFmx);
+    }
     let _ = s.set(30, (pick % 88 + 1) as i16);
     let _ = s.set(31, (pick / 88 % 8) as i16);
     for op in 0..8 {
@@ -197,6 +201,14 @@ pub extern "C" fn fm_nopanic_engine(
     }
     for b in 0..blocks {
         if b == blocks / 2 {
+            e.set_model(
+                0,
+                if pick & 4 != 0 {
+                    Model::YamahaFmx
+                } else {
+                    Model::Neutral
+                },
+            );
             e.pedal(0, pick & 1 != 0);
             e.note_off(0, 2, &mut end);
             e.choke(1, &mut end);

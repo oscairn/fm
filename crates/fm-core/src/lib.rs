@@ -20,6 +20,7 @@ mod forms_build;
 #[rustfmt::skip]
 mod forms_data;
 pub mod laws;
+pub mod model;
 pub mod params;
 pub mod plan;
 pub mod routing;

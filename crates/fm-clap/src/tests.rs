@@ -3,7 +3,7 @@
 //! calls run under a counting allocator: any allocation in them fails the test.
 
 use crate::ffi::{clap_entry, this};
-use crate::shell::{BUS_ID, PARAM_COUNT, PORTS};
+use crate::shell::{BUS_ID, MODEL_ID, PARAM_COUNT, PORTS};
 use core::ffi::{c_char, c_void, CStr};
 use fm_core::engine::{Engine, Event, Kind, Prepared, BLOCK};
 use fm_core::simd::Native;
@@ -1148,4 +1148,160 @@ fn saved_states_of_every_covered_version_open() {
         }
     }
     assert!(opened >= SAVED_STATES.len(), "no saved states found");
+}
+
+#[test]
+fn model_parameter_metadata_text_and_state_round_trip() {
+    let get_val = |inst: &Inst, id: u32| -> f64 {
+        let p: &clap_plugin_params = inst.ext(CLAP_EXT_PARAMS);
+        let mut v = f64::NAN;
+        assert!(unsafe { p.get_value.unwrap()(inst.p, id, &mut v) });
+        v
+    };
+    let a = Inst::new();
+    let params: &clap_plugin_params = a.ext(CLAP_EXT_PARAMS);
+    let mut info: clap_param_info = unsafe { core::mem::zeroed() };
+    assert!(unsafe { params.get_info.unwrap()(a.p, (PARAM_COUNT - 1) as u32, &mut info) });
+    assert_eq!(info.id, MODEL_ID);
+    assert_eq!(unsafe { CStr::from_ptr(info.name.as_ptr()) }.to_str().unwrap(), "Model");
+    assert_eq!(
+        unsafe { CStr::from_ptr(info.module.as_ptr()) }.to_str().unwrap(),
+        "Model"
+    );
+    assert_eq!((info.min_value, info.max_value, info.default_value), (0.0, 1.0, 0.0));
+    assert_ne!(info.flags & CLAP_PARAM_IS_STEPPED, 0);
+    assert_ne!(info.flags & CLAP_PARAM_IS_AUTOMATABLE, 0);
+
+    // Default value is 0 (Neutral)
+    assert_eq!(get_val(&a, MODEL_ID), 0.0);
+
+    // value_to_text / text_to_value
+    let mut t = [0 as c_char; 64];
+    let mut v = -1.0;
+    assert!(unsafe { params.value_to_text.unwrap()(a.p, MODEL_ID, 0.0, t.as_mut_ptr(), 64) });
+    assert_eq!(unsafe { CStr::from_ptr(t.as_ptr()) }.to_str().unwrap(), "Neutral");
+    assert!(unsafe { params.text_to_value.unwrap()(a.p, MODEL_ID, t.as_ptr(), &mut v) } && v == 0.0);
+
+    assert!(unsafe { params.value_to_text.unwrap()(a.p, MODEL_ID, 1.0, t.as_mut_ptr(), 64) });
+    assert_eq!(unsafe { CStr::from_ptr(t.as_ptr()) }.to_str().unwrap(), "Yamaha FM-X");
+    assert!(unsafe { params.text_to_value.unwrap()(a.p, MODEL_ID, c"yamaha fm-x".as_ptr(), &mut v) } && v == 1.0);
+    assert!(unsafe { params.text_to_value.unwrap()(a.p, MODEL_ID, c"yamaha-fm-x".as_ptr(), &mut v) } && v == 1.0);
+    assert!(unsafe { params.text_to_value.unwrap()(a.p, MODEL_ID, c"1".as_ptr(), &mut v) } && v == 1.0);
+    assert!(unsafe { params.text_to_value.unwrap()(a.p, MODEL_ID, c"0".as_ptr(), &mut v) } && v == 0.0);
+    assert!(!unsafe { params.value_to_text.unwrap()(a.p, MODEL_ID, 2.0, t.as_mut_ptr(), 64) });
+    assert!(!unsafe { params.text_to_value.unwrap()(a.p, MODEL_ID, c"2".as_ptr(), &mut v) });
+    assert!(!unsafe { params.text_to_value.unwrap()(a.p, MODEL_ID, c"unknown".as_ptr(), &mut v) });
+
+    // Neutral state omits model= and round-trips identically
+    let neutral_state = a.save();
+    let neutral_text = std::str::from_utf8(&neutral_state).unwrap();
+    assert!(!neutral_text.contains("model="));
+    let b = Inst::new();
+    assert!(b.load(&neutral_state));
+    assert_eq!(get_val(&b, MODEL_ID), 0.0);
+    assert_eq!(b.save(), neutral_state);
+
+    // Switching to Yamaha FM-X persists model=yamaha-fm-x and round-trips
+    let mut a = a;
+    a.block(BLOCK, vec![param(0, MODEL_ID, 0, 1.0)]);
+    assert_eq!(get_val(&a, MODEL_ID), 1.0);
+    let fmx_state = a.save();
+    let fmx_text = std::str::from_utf8(&fmx_state).unwrap();
+    assert!(fmx_text.contains("model=yamaha-fm-x"));
+    let c = Inst::new();
+    assert!(c.load(&fmx_state));
+    assert_eq!(get_val(&c, MODEL_ID), 1.0);
+    assert_eq!(c.save(), fmx_state);
+
+    // contexts_prepare accepts model in patch text or parameter list and rejects out-of-range
+    let ctx = a.contexts();
+    let mut msg = [0 as c_char; 160];
+    let id1 = unsafe {
+        ctx.prepare.unwrap()(
+            a.p,
+            c"fmx-text".as_ptr(),
+            core::ptr::null(),
+            0,
+            c"fm-sound/1\nmodel=yamaha-fm-x\n".as_ptr(),
+            core::ptr::null(),
+            msg.as_mut_ptr(),
+            msg.len() as u32,
+        )
+    };
+    assert_ne!(id1, oscairn_clap_sys::clap_sys::id::CLAP_INVALID_ID);
+    let val = oscairn_sound_parameter {
+        id: MODEL_ID,
+        value: 1.0,
+    };
+    let id2 = unsafe {
+        ctx.prepare.unwrap()(
+            a.p,
+            c"fmx-param".as_ptr(),
+            &val,
+            1,
+            core::ptr::null(),
+            core::ptr::null(),
+            msg.as_mut_ptr(),
+            msg.len() as u32,
+        )
+    };
+    assert_ne!(id2, oscairn_clap_sys::clap_sys::id::CLAP_INVALID_ID);
+    let bad = unsafe {
+        ctx.prepare.unwrap()(
+            a.p,
+            c"bad-model".as_ptr(),
+            core::ptr::null(),
+            0,
+            c"fm-sound/1\nmodel=2\n".as_ptr(),
+            core::ptr::null(),
+            msg.as_mut_ptr(),
+            msg.len() as u32,
+        )
+    };
+    assert_eq!(bad, oscairn_clap_sys::clap_sys::id::CLAP_INVALID_ID);
+}
+
+#[test]
+fn model_switching_latches_per_note_and_changes_dsp() {
+    let mut a = Inst::new();
+    let mut b = Inst::new();
+    // Low note (key 12) so the 10.3 Hz output high-pass is unmistakable.
+    let setup = vec![
+        param(0, 202, 0, 0.0),   // portamento off
+        param(0, 1064, 0, 99.0), // op1.level=99
+    ];
+    a.block(BLOCK, setup.clone());
+    b.block(BLOCK, setup);
+
+    // Note 1 starts under Neutral on both instances.
+    a.block(BLOCK, vec![on(0, 0, 12, 1)]);
+    b.block(BLOCK, vec![on(0, 0, 12, 1)]);
+    for _ in 0..20 {
+        a.block(BLOCK, vec![]);
+        b.block(BLOCK, vec![]);
+    }
+    // Switch instance `a` to Yamaha FM-X while note 1 is sounding: bit-for-bit identical (no click).
+    a.block(BLOCK, vec![param(0, MODEL_ID, 0, 1.0)]);
+    b.block(BLOCK, vec![]);
+    assert_eq!(a.out[0], b.out[0]);
+    for _ in 0..30 {
+        a.block(BLOCK, vec![]);
+        b.block(BLOCK, vec![]);
+        assert_eq!(a.out[0], b.out[0], "switching model mid-note changed a sounding note");
+    }
+    // Next note on `a` starts under Yamaha FM-X and must differ from `b` (Neutral).
+    a.block(BLOCK, vec![on(0, 0, 14, 2)]);
+    b.block(BLOCK, vec![on(0, 0, 14, 2)]);
+    let mut diff = 0.0f32;
+    for _ in 0..40 {
+        a.block(BLOCK, vec![]);
+        b.block(BLOCK, vec![]);
+        for (x, y) in a.out[0][0].iter().zip(&b.out[0][0]) {
+            diff = diff.max((x - y).abs());
+        }
+    }
+    assert!(
+        diff > 1e-3,
+        "new note under Yamaha FM-X did not differ from Neutral ({diff})"
+    );
 }

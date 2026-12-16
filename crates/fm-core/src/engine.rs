@@ -10,6 +10,7 @@ use crate::boxes::{self, SOURCES};
 use crate::filter::{Laws, Voices, VOICES0};
 use crate::forms::Wave;
 use crate::laws::{self, DOUBLINGS_PER_DB as DPD};
+use crate::model::Model;
 use crate::params::{index_of, op_index, slfo_box_index, Common, Op, Part, OPS};
 use crate::plan::{Feedback, Plan};
 use crate::routing::routing;
@@ -863,6 +864,8 @@ struct Lane {
     ending: u8,
     retrig: u8,
     orphan: u8,
+    /// Voices started under `Model::YamahaFmx` (latched at note-on; 0 for Neutral).
+    mdl: u8,
     key: [u8; W],
     /// The note's velocity as played (for a mono note taken over and returned to).
     vel: [f32; W],
@@ -887,6 +890,8 @@ struct Lane {
     /// (with the sound's expression), read only while one is not 1.
     vol: [f32; W],
     og: [f32; W],
+    /// Output high-pass one-pole state for `Model::YamahaFmx` voices, read only while `mdl != 0`.
+    hp: [f32; W],
     vol_on: bool,
 }
 
@@ -938,6 +943,7 @@ const LANE0: Lane = Lane {
     ending: 0,
     retrig: 0,
     orphan: 0,
+    mdl: 0,
     key: [0; W],
     vel: [0.0; W],
     id: [0; W],
@@ -967,6 +973,7 @@ const LANE0: Lane = Lane {
     post: VOICES0,
     vol: [1.0; W],
     og: [1.0; W],
+    hp: [0.0; W],
     vol_on: false,
 };
 
@@ -1087,11 +1094,12 @@ impl Lane {
             &mut self.ending,
             &mut self.retrig,
             &mut self.orphan,
+            &mut self.mdl,
         ] {
             *m &= !b;
         }
-        if let (Some(f), Some(l)) = (self.fade.get_mut(s), self.left.get_mut(s)) {
-            (*f, *l) = (0.0, 0.0);
+        if let (Some(f), Some(l), Some(hp)) = (self.fade.get_mut(s), self.left.get_mut(s), self.hp.get_mut(s)) {
+            (*f, *l, *hp) = (0.0, 0.0, 0.0);
         }
         if let (Some(v), Some(g)) = (self.vol.get_mut(s), self.og.get_mut(s)) {
             (*v, *g) = (1.0, 1.0);
@@ -1154,6 +1162,7 @@ impl Lane {
             &mut self.bound,
             &mut self.vol,
             &mut self.og,
+            &mut self.hp,
         ] {
             one(x, from, to);
         }
@@ -1191,6 +1200,7 @@ impl Lane {
             &mut self.ending,
             &mut self.retrig,
             &mut self.orphan,
+            &mut self.mdl,
             &mut self.moving,
         ] {
             *m = if *m & f != 0 { *m | t } else { *m & !t };
@@ -1216,6 +1226,27 @@ impl Lane {
         }
         to.store4(&mut self.og);
         self.vol_on = want != 1.0 || self.vol.iter().any(|&v| v != 1.0);
+    }
+
+    /// The model's 10.3 Hz first-order output high-pass (`docs/models.md`) for voices started under
+    /// [`Model::YamahaFmx`]; Neutral voices in the same lane keep `lp == 0` and pass through
+    /// bit-identically.
+    #[inline(never)]
+    fn model_hp<const L: usize, V: F4<L>>(&mut self, k: f32, n: usize, y: &mut [[f32; L]; STEP]) {
+        let mut mk = [0.0f32; W];
+        for (s, m) in mk.iter_mut().enumerate() {
+            if has(u32::from(self.mdl), s) {
+                *m = k;
+            }
+        }
+        let mk = V::load4(&mk);
+        let mut lp = V::load4(&self.hp);
+        for x in y.iter_mut().take(n) {
+            let s = V::load(*x);
+            lp = lp + mk * (s - lp);
+            *x = (s - lp).store();
+        }
+        lp.store4(&mut self.hp);
     }
 
     fn release(&mut self, p: &Prepared, s: usize, rate: f64) {
@@ -1545,6 +1576,8 @@ pub struct Engine {
     /// A shed fade's and a retrigger fade's share a 16-frame step.
     shed_step: f32,
     retrig_step: f32,
+    /// One-pole coefficient for the `Model::YamahaFmx` 10.3 Hz output high-pass.
+    hp_k: f32,
     /// The operators' outputs in a step, at each width (each is written before it is read, so
     /// they are never cleared).
     y1: [[[f32; 1]; STEP]; OPS],
@@ -1655,6 +1688,9 @@ impl Engine {
             rate,
             shed_step: (1.0 / steps) as f32,
             retrig_step: (STEP as f64 * 1000.0 / (RETRIGGER_MS * rate)) as f32,
+            hp_k: (1.0
+                - laws::exp2(-2.0 * core::f64::consts::PI * laws::OUTPUT_HP_HZ / rate * core::f64::consts::LOG2_E))
+                as f32,
             y1: [[[0.0; 1]; STEP]; OPS],
             y4: [[[0.0; W]; STEP]; OPS],
             alt: 0,
@@ -1683,6 +1719,14 @@ impl Engine {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Sets the compiled-in [`Model`] of `sound` for notes begun from now on; sounding notes keep
+    /// the model they started under so switching never clicks.
+    pub fn set_model(&mut self, sound: usize, model: Model) {
+        if let Some(d) = self.sounds.get_mut(sound) {
+            d.sound.set_model(model);
         }
     }
 
@@ -2181,6 +2225,14 @@ impl Engine {
         lane.ending &= !b;
         lane.retrig &= !b;
         lane.orphan &= !b;
+        if p.sound.model() == Model::YamahaFmx {
+            lane.mdl |= b;
+        } else {
+            lane.mdl &= !b;
+        }
+        if let Some(hp) = lane.hp.get_mut(s) {
+            *hp = 0.0;
+        }
         if let Some(v) = lane.vol.get_mut(s) {
             *v = 1.0;
         }
@@ -3022,6 +3074,7 @@ impl Engine {
             rate: self.rate,
             shed_step: self.shed_step,
             retrig_step: self.retrig_step,
+            hp_k: self.hp_k,
             ms: (1000.0 / self.rate) as f32,
             bend: self.bend.get(usize::from(sound)).map_or(0.0, |&b| {
                 laws::bend_steps(i32::from(b), i32::from(p.bend.0), i32::from(p.bend.1)) as f32 / 2048.0
@@ -3090,6 +3143,7 @@ struct Ctx<'a> {
     rate: f64,
     shed_step: f32,
     retrig_step: f32,
+    hp_k: f32,
     ms: f32,
     bend: f32,
     fixed_max: f32,
@@ -3404,6 +3458,11 @@ fn step<const L: usize, V: F4<L>>(
         let lfo = lfo.as_ref().map_or(&[0.0; W], |l| &l.0);
         let bx = m.map_or((0.0, 0.0), |m| (m.cut, m.res));
         lane.post.filter::<L, V>(&p.filter, c.rate, sv, lfo, n, &mut vout, bx);
+    }
+    // the model's output conditioning (docs/models.md): a 10.3 Hz first-order high-pass for
+    // voices started under Yamaha FM-X; a lane of Neutral voices only tests `lane.mdl` once a step
+    if lane.mdl != 0 {
+        lane.model_hp::<L, V>(c.hp_k, n, &mut vout);
     }
     // expression and the notes' volumes (a lane without either skips this)
     let want = m.map_or(1.0, |m| m.gain);
@@ -7407,5 +7466,132 @@ mod tests {
             .zip(b.as_flattened())
             .all(|(x, y)| x.to_bits() == y.to_bits()));
         assert_eq!(e.cost(0), carrier(1, "").plan.cost());
+    }
+
+    /// Applies a reference one-pole high-pass at `hz` to `x` (48 kHz).
+    fn ref_high_pass(x: &[f32], hz: f64) -> Vec<f32> {
+        let k = (1.0 - laws::exp2(-2.0 * core::f64::consts::PI * hz / RATE * core::f64::consts::LOG2_E)) as f32;
+        let mut lp = 0.0f32;
+        x.iter()
+            .map(|&s| {
+                lp += k * (s - lp);
+                s - lp
+            })
+            .collect()
+    }
+
+    fn rms_diff(a: &[f32], b: &[f32]) -> f64 {
+        let s: f64 = a
+            .iter()
+            .zip(b)
+            .map(|(&x, &y)| {
+                let d = f64::from(x) - f64::from(y);
+                d * d
+            })
+            .sum();
+        (s / a.len() as f64).sqrt()
+    }
+
+    #[test]
+    fn yamaha_fmx_is_neutral_through_a_10_3_hz_high_pass() {
+        let mut neutral_sound = Sound::from_text("fm-sound/1\nalgorithm=69 portamento=0\nop1.level=99\n").unwrap();
+        assert_eq!(neutral_sound.model(), Model::Neutral);
+        let mut fmx_sound = neutral_sound;
+        fmx_sound.set_model(Model::YamahaFmx);
+
+        let mut ea = engine(&Prepared::new(&neutral_sound));
+        let mut eb = engine(&Prepared::new(&fmx_sound));
+        // Key 12 (~16.35 Hz): close to the 10.3 Hz corner so the high-pass response is prominent.
+        ea.note_on(0, 1, 12, 100.0, &mut |_| {});
+        eb.note_on(0, 1, 12, 100.0, &mut |_| {});
+        let mut a = Vec::new();
+        let mut b = Vec::new();
+        for _ in 0..80 {
+            let (mut oa, mut ob) = ([[0.0; BLOCK]; 2], [[0.0; BLOCK]; 2]);
+            ea.render::<Native>(&mut oa, &mut |_| {});
+            eb.render::<Native>(&mut ob, &mut |_| {});
+            a.extend_from_slice(&oa[0]);
+            b.extend_from_slice(&ob[0]);
+        }
+        let pk = a.iter().fold(0.0f32, |m, &x| m.max(x.abs())) as f64;
+        assert!(pk > 1e-2, "signal too quiet: {pk}");
+        let e_ref = rms_diff(&ref_high_pass(&a, laws::OUTPUT_HP_HZ), &b);
+        let e_lo = rms_diff(&ref_high_pass(&a, 5.0), &b);
+        let e_hi = rms_diff(&ref_high_pass(&a, 20.0), &b);
+        assert!(e_ref < 1e-5 * pk, "expected 10.3 Hz HPF match: {e_ref} (peak {pk})");
+        assert!(e_ref < 0.01 * e_lo && e_ref < 0.01 * e_hi, "{e_ref} vs {e_lo} / {e_hi}");
+        assert!(rms_diff(&a, &b) > 0.05 * pk, "Yamaha FM-X must differ from Neutral");
+
+        // Also check that switching via set_model after preparing Neutral gives the exact same audio.
+        neutral_sound.set_model(Model::Neutral);
+        let mut ec = engine(&Prepared::new(&neutral_sound));
+        ec.set_model(0, Model::YamahaFmx);
+        ec.note_on(0, 1, 12, 100.0, &mut |_| {});
+        let mut c = Vec::new();
+        for _ in 0..80 {
+            let mut oc = [[0.0; BLOCK]; 2];
+            ec.render::<Native>(&mut oc, &mut |_| {});
+            c.extend_from_slice(&oc[0]);
+        }
+        assert_eq!(b, c);
+    }
+
+    #[test]
+    fn switching_model_latches_per_note_and_compacts_mixed_lanes() {
+        let s =
+            Sound::from_text("fm-sound/1\nalgorithm=69 portamento=0\nop1.level=99 op1.eg_time_release=0\n").unwrap();
+        let mut ea = engine(&Prepared::new(&s));
+        let mut eb = engine(&Prepared::new(&s));
+        // Note 1 starts under Neutral on both engines.
+        ea.note_on(0, 1, 12, 100.0, &mut |_| {});
+        eb.note_on(0, 1, 12, 100.0, &mut |_| {});
+        for _ in 0..20 {
+            ea.render::<Native>(&mut [[0.0; BLOCK]; 2], &mut |_| {});
+            eb.render::<Native>(&mut [[0.0; BLOCK]; 2], &mut |_| {});
+        }
+        // Switch ea to Yamaha FM-X while note 1 is sounding: note 1 must stay bit-for-bit identical.
+        ea.set_model(0, Model::YamahaFmx);
+        for _ in 0..30 {
+            let (mut oa, mut ob) = ([[0.0; BLOCK]; 2], [[0.0; BLOCK]; 2]);
+            ea.render::<Native>(&mut oa, &mut |_| {});
+            eb.render::<Native>(&mut ob, &mut |_| {});
+            assert!(
+                oa[0].iter().zip(&ob[0]).all(|(x, y)| x.to_bits() == y.to_bits()),
+                "switching model changed a sounding note"
+            );
+        }
+        // Start note 2 on both engines (same lane, mixed models on ea): now they must differ.
+        ea.note_on(0, 2, 16, 100.0, &mut |_| {});
+        eb.note_on(0, 2, 16, 100.0, &mut |_| {});
+        let mut diff = 0.0f32;
+        for _ in 0..30 {
+            let (mut oa, mut ob) = ([[0.0; BLOCK]; 2], [[0.0; BLOCK]; 2]);
+            ea.render::<Native>(&mut oa, &mut |_| {});
+            eb.render::<Native>(&mut ob, &mut |_| {});
+            for (x, y) in oa[0].iter().zip(&ob[0]) {
+                diff = diff.max((x - y).abs());
+            }
+        }
+        assert!(diff > 1e-3, "new note did not pick up Yamaha FM-X ({diff})");
+        // Release note 1 so lane compaction moves note 2 from slot 1 to slot 0; note 2 must stay Yamaha FM-X.
+        ea.note_off(0, 1, &mut |_| {});
+        eb.note_off(0, 1, &mut |_| {});
+        for _ in 0..10 {
+            ea.render::<Native>(&mut [[0.0; BLOCK]; 2], &mut |_| {});
+            eb.render::<Native>(&mut [[0.0; BLOCK]; 2], &mut |_| {});
+        }
+        let mut post_diff = 0.0f32;
+        for _ in 0..30 {
+            let (mut oa, mut ob) = ([[0.0; BLOCK]; 2], [[0.0; BLOCK]; 2]);
+            ea.render::<Native>(&mut oa, &mut |_| {});
+            eb.render::<Native>(&mut ob, &mut |_| {});
+            for (x, y) in oa[0].iter().zip(&ob[0]) {
+                post_diff = post_diff.max((x - y).abs());
+            }
+        }
+        assert!(
+            post_diff > 1e-3,
+            "compacted voice lost its latched Yamaha FM-X model ({post_diff})"
+        );
     }
 }

@@ -9,9 +9,10 @@
 //! columns, the rest of the "What it does" column and the prose.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
-use fm_clap::shell::{BUS_ID, PORTS};
+use fm_clap::shell::{BUS_ID, MODEL_ID, PORTS};
 use fm_clap::state;
 use fm_core::coverage;
+use fm_core::model;
 use fm_core::params::PARAMS;
 use fm_core::sound::{self, Sound};
 use std::collections::{BTreeSet, HashMap};
@@ -84,11 +85,15 @@ fn parameters_md_matches_the_parameter_list() {
     assert_eq!(compact.2, "compact", "Layouts/fm-compact.json: screen mode");
     assert_eq!(pages, compact.3, "the two layout files do not have the same pages");
     assert_eq!(ids, compact.4, "the two layout files put parameters on different pages");
-    let expected: Vec<u32> = PARAMS.iter().map(|p| u32::from(p.id)).chain([BUS_ID]).collect();
+    let expected: Vec<u32> = PARAMS
+        .iter()
+        .map(|p| u32::from(p.id))
+        .chain([BUS_ID, MODEL_ID])
+        .collect();
     let got: Vec<u32> = doc.iter().map(|c| c[0].parse().unwrap()).collect();
     assert_eq!(
         got, expected,
-        "docs/parameters.md must list every parameter id once, in code order (the core's PARAMS, then the output bus)"
+        "docs/parameters.md must list every parameter id once, in code order (the core's PARAMS, then the output bus, then the model)"
     );
     for (p, cells) in PARAMS.iter().zip(&doc) {
         let id = u32::from(p.id);
@@ -120,7 +125,7 @@ fn parameters_md_matches_the_parameter_list() {
         let shown = ids.get(&id).map_or("none".to_string(), |v| v.join(", "));
         assert_eq!(cells[8], shown, "parameter {id} ({name}): pages");
     }
-    let bus = doc.last().unwrap();
+    let bus = &doc[doc.len() - 2];
     assert_eq!(bus[1], "output_bus", "the output bus row: name");
     assert_eq!(bus[2], "Output", "the output bus row: module");
     assert_eq!(
@@ -129,6 +134,17 @@ fn parameters_md_matches_the_parameter_list() {
         "the output bus row: min, max, default"
     );
     assert_eq!(bus[6], "yes", "the output bus row: stepped");
+    let mdl = doc.last().unwrap();
+    let max_model = format!("{}", model::COUNT - 1);
+    assert_eq!(mdl[1], "Model", "the model row: name");
+    assert_eq!(mdl[2], "Model", "the model row: module");
+    assert_eq!(
+        (mdl[3].as_str(), mdl[4].as_str(), mdl[5].as_str()),
+        ("0", max_model.as_str(), "0"),
+        "the model row: min, max, default"
+    );
+    assert_eq!(mdl[6], "yes", "the model row: stepped");
+    assert_eq!(mdl[8], "none", "the model row: pages");
 }
 
 #[test]
@@ -143,6 +159,8 @@ fn models_md_matches_the_hidden_settings() {
             "Sound blob header size",
             "Output bus id",
             "Output bus range",
+            "Model id",
+            "Model range",
             "Layout format",
             "Layout version",
             "Layout pages",
@@ -161,6 +179,8 @@ fn models_md_matches_the_hidden_settings() {
         "Sound blob header size",
         "Output bus id",
         "Output bus range",
+        "Model id",
+        "Model range",
         "Layout format",
         "Layout version",
         "Layout pages",
@@ -207,6 +227,12 @@ fn models_md_matches_the_hidden_settings() {
         value("Output bus range"),
         format!("0 to {}", PORTS - 1),
         "Output bus range"
+    );
+    assert_eq!(value("Model id"), MODEL_ID.to_string(), "Model id");
+    assert_eq!(
+        value("Model range"),
+        format!("0 to {}", model::COUNT - 1),
+        "Model range"
     );
     let (format, version, mode, pages, _) = layout("../../Layouts/fm.json");
     let compact = layout("../../Layouts/fm-compact.json");

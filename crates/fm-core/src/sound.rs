@@ -3,12 +3,14 @@
 //! text form, and the validation both share. No allocation and no formatting: the caller gives
 //! the buffers.
 
+use crate::model::{self, Model};
 use crate::params::{index_of, Param, COUNT, OPS, PARAMS};
 
-/// Raw values, one per entry of [`PARAMS`], always valid.
+/// Raw values, one per entry of [`PARAMS`], plus the sound's compiled-in [`Model`], always valid.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Sound {
     v: [i16; COUNT],
+    model: Model,
 }
 
 /// Why a blob or a text was refused.
@@ -42,7 +44,10 @@ impl Default for Sound {
         for (x, p) in v.iter_mut().zip(PARAMS.iter()) {
             *x = p.default;
         }
-        Sound { v }
+        Sound {
+            v,
+            model: Model::Neutral,
+        }
     }
 }
 
@@ -59,6 +64,16 @@ fn crc32(data: &[u8]) -> u32 {
 }
 
 impl Sound {
+    /// The sound's compiled-in model (defaults to [`Model::Neutral`]).
+    pub fn model(&self) -> Model {
+        self.model
+    }
+
+    /// Sets the sound's compiled-in model.
+    pub fn set_model(&mut self, model: Model) {
+        self.model = model;
+    }
+
     /// The raw value at `index` in [`PARAMS`] (0 past the end).
     pub fn get(&self, index: usize) -> i16 {
         self.v.get(index).copied().unwrap_or(0)
@@ -97,14 +112,15 @@ impl Sound {
 
     /// The binary form's length.
     pub fn blob_len(&self) -> usize {
-        HEADER + 4 * self.changed().count()
+        HEADER + 4 * (self.changed().count() + usize::from(self.model != Model::Neutral))
     }
 
     /// Writes the binary form into `out`; returns its length.
     ///
     /// Layout (little-endian): `OFMS`, u16 version, u16 flags (0), u32 size of the whole blob,
     /// u32 CRC-32 of the bytes from offset 16 to the end, u16 count, u16 0, then count x (u16 id,
-    /// i16 value), ids strictly increasing, only values that differ from the default.
+    /// i16 value), ids strictly increasing, only values that differ from the default (plus
+    /// `(model::PARAM_ID, model)` when `model != Model::Neutral`).
     pub fn to_blob(&self, out: &mut [u8]) -> Result<usize, Error> {
         let len = self.blob_len();
         let out = out.get_mut(..len).ok_or(Error::Size)?;
@@ -119,9 +135,15 @@ impl Sound {
             put(4, &VERSION.to_le_bytes());
             put(8, &(len as u32).to_le_bytes());
             put(16, &(((len - HEADER) / 4) as u16).to_le_bytes());
-            for (k, (p, v)) in self.changed().enumerate() {
+            let mut k = 0usize;
+            for (p, v) in self.changed() {
                 put(HEADER + 4 * k, &p.id.to_le_bytes());
                 put(HEADER + 4 * k + 2, &v.to_le_bytes());
+                k = k.wrapping_add(1);
+            }
+            if self.model != Model::Neutral {
+                put(HEADER + 4 * k, &model::PARAM_ID.to_le_bytes());
+                put(HEADER + 4 * k + 2, &i16::from(self.model.as_u8()).to_le_bytes());
             }
         }
         let crc = crc32(out.get(16..).unwrap_or(&[]));
@@ -155,7 +177,12 @@ impl Sound {
                 return Err(Error::Order);
             }
             last = Some(id);
-            s.set(id, v)?;
+            if id == model::PARAM_ID {
+                let m = u8::try_from(v).ok().and_then(Model::from_u8).ok_or(Error::Range)?;
+                s.set_model(m);
+            } else {
+                s.set(id, v)?;
+            }
         }
         s.check()?;
         Ok(s)
@@ -171,6 +198,7 @@ impl Sound {
         }
         let mut s = Sound::default();
         let mut seen = [false; COUNT];
+        let mut seen_model = false;
         for (n, line) in lines.enumerate() {
             let at = |e| (n.saturating_add(2), e);
             if line.trim_start().starts_with('#') {
@@ -178,6 +206,17 @@ impl Sound {
             }
             for item in line.split_whitespace() {
                 let (name, value) = item.split_once('=').ok_or(at(Error::Syntax))?;
+                if name == "model" {
+                    if seen_model {
+                        return Err(at(Error::Order));
+                    }
+                    seen_model = true;
+                    let m = Model::from_id(value)
+                        .or_else(|| value.parse::<u8>().ok().and_then(Model::from_u8))
+                        .ok_or(at(Error::Range))?;
+                    s.set_model(m);
+                    continue;
+                }
                 let value: i16 = value.parse().map_err(|_| at(Error::Syntax))?;
                 let (op, name) = match name.strip_prefix("op").and_then(|r| r.split_once('.')) {
                     Some((o, rest)) => match o.parse::<u8>() {
@@ -209,6 +248,11 @@ impl Sound {
         w.put(TEXT_HEADER.as_bytes());
         for op in core::iter::once(None).chain((0..OPS as u8).map(Some)) {
             let mut first = true;
+            if op.is_none() && self.model != Model::Neutral {
+                w.put(b"\nmodel=");
+                w.put(self.model.id().as_bytes());
+                first = false;
+            }
             for (p, v) in self.changed().filter(|(p, _)| p.op == op) {
                 w.put(if first { b"\n" } else { b" " });
                 first = false;
@@ -367,5 +411,56 @@ mod tests {
             Sound::from_text("fm-sound/1\ncutoff_break2=30\n"),
             Err((0, Error::Breaks))
         );
+    }
+
+    #[test]
+    fn model_omitted_when_neutral_and_preserved_when_yamaha_fmx() {
+        let mut t = [0u8; 4096];
+        let mut b = [0u8; 256];
+        // Neutral is omitted from both text and blob
+        let mut s = sample();
+        assert_eq!(s.model(), Model::Neutral);
+        let n = s.to_text(&mut t).unwrap();
+        let neutral_text = core::str::from_utf8(&t[..n]).unwrap();
+        assert!(!neutral_text.contains("model="));
+        let bn = s.to_blob(&mut b).unwrap();
+        assert_eq!(bn, 20 + 4 * 8);
+
+        // Yamaha FM-X is written and round-trips through text and blob
+        s.set_model(Model::YamahaFmx);
+        let n = s.to_text(&mut t).unwrap();
+        let fmx_text = core::str::from_utf8(&t[..n]).unwrap();
+        assert!(fmx_text.starts_with("fm-sound/1\nmodel=yamaha-fm-x algorithm=12 "));
+        assert_eq!(Sound::from_text(fmx_text).unwrap(), s);
+        let bn = s.to_blob(&mut b).unwrap();
+        assert_eq!(bn, 20 + 4 * 9);
+        assert_eq!(Sound::from_blob(&b[..bn]).unwrap(), s);
+
+        // Numeric and id forms both parse; Neutral default sound with model=yamaha-fm-x
+        let only_model = Sound::from_text("fm-sound/1\nmodel=1\n").unwrap();
+        assert_eq!(only_model.model(), Model::YamahaFmx);
+        let n = only_model.to_text(&mut t).unwrap();
+        assert_eq!(
+            core::str::from_utf8(&t[..n]).unwrap(),
+            "fm-sound/1\nmodel=yamaha-fm-x\n"
+        );
+        let n = only_model.to_blob(&mut b).unwrap();
+        assert_eq!(n, 24);
+        assert_eq!(Sound::from_blob(&b[..n]).unwrap(), only_model);
+
+        assert_eq!(Sound::from_text("fm-sound/1\nmodel=0\n").unwrap(), Sound::default());
+        assert_eq!(
+            Sound::from_text("fm-sound/1\nmodel=neutral\n").unwrap(),
+            Sound::default()
+        );
+        // Invalid and duplicate models are refused
+        assert_eq!(Sound::from_text("fm-sound/1\nmodel=2\n"), Err((2, Error::Range)));
+        assert_eq!(Sound::from_text("fm-sound/1\nmodel=bogus\n"), Err((2, Error::Range)));
+        assert_eq!(
+            Sound::from_text("fm-sound/1\nmodel=0 model=1\n"),
+            Err((2, Error::Order))
+        );
+        assert_eq!(Sound::from_blob(&forged(&[(model::PARAM_ID, 2)])), Err(Error::Range));
+        assert_eq!(Sound::from_blob(&forged(&[(model::PARAM_ID, -1)])), Err(Error::Range));
     }
 }

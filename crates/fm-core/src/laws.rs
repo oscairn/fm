@@ -103,6 +103,9 @@ fn at(t: &[f64], i: i32) -> f64 {
 pub const SILENT_BELOW: i32 = 12;
 /// Silence, in dB.
 pub const SILENT_DB: f64 = -200.0;
+/// Corner frequency (Hz) of the reference's first-order output high-pass (`Model::YamahaFmx`,
+/// docs/design.md and docs/models.md).
+pub const OUTPUT_HP_HZ: f64 = 10.3;
 
 /// Operator level 0-99 of a carrier: dB against level 99.
 pub fn carrier_level_db(l: i32) -> f64 {

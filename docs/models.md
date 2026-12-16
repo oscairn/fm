@@ -1,16 +1,37 @@
 # Models, presets and hidden settings
 
-This plugin has **no model, preset or voicing data**. There is no model struct, no model
-file format, no model asset type, no model selector and no shipped preset: the engine is
-activated with the sound contexts' parameter values and plays nothing else
-(`crates/fm-clap/src/shell.rs`, `activate`, `publish` and `load`; the core's `Engine::new`
-takes a sample rate only). Every parameter's default comes from the parameter table
-(`crates/fm-core/src/params.rs`, `PARAMS`) and no parameter's default is set by a model, so
-the "Model default" column of [parameters.md](parameters.md) says No on every row.
+A **model** selects compiled-in instrument behavior on top of this engine's parameter list and
+measured laws. There is no external model file format, no model asset type and no shipped preset:
+every parameter's default comes from the parameter table (`crates/fm-core/src/params.rs`,
+`PARAMS`) and no parameter's default is set by a model, so the "Model default" column of
+[parameters.md](parameters.md) says No on every row.
 
-What the repository does hold is data of other kinds, and the settings that are not CLAP
-parameters. They are listed here because a reader who wants to make their own sound has to
-know which of them are fixed and which are written per sound.
+## Compiled-in models
+
+There are **two models**, both compiled in (`crates/fm-core/src/model.rs`, `Model`):
+
+| Value | Id | Display name | Behavior |
+|---|---|---|---|
+| 0 | `neutral` | Neutral | Default for every new sound and every sound or state saved without a model. Uses the engine's measured laws, operator forms, routings and controller curves as before models (renders bit-identically to 0.6.9). |
+| 1 | `yamaha-fm-x` | Yamaha FM-X | Neutral's full measured FM-X laws, forms, curves and routings plus the reference's 10.3 Hz first-order output high-pass (`laws::OUTPUT_HP_HZ`, `Lane::model_hp` in `crates/fm-core/src/engine.rs`). |
+
+- **Selector**: the stepped CLAP parameter `Model` (id 10001, `MODEL_ID` in
+  `crates/fm-clap/src/shell.rs`, range `0..1`, default `0`, `value_to_text` / `text_to_value` by
+  display name, id or integer; not on `Layouts/fm.json` or `Layouts/fm-compact.json`'s pages).
+- **Persistence**: stored per sound (`Sound::model` in `crates/fm-core/src/sound.rs`) and saved
+  in sound text (`model=yamaha-fm-x`), binary blobs (`(10001, 1)`) and CLAP states **only when
+  not Neutral**, so all existing saved states (`tests/states/*`) and `fm-sound/1` files stay 100 %
+  backward-compatible and load as Neutral.
+- **Per-note latching**: a note latches its sound's `Model` at note-on (`Lane::mdl`). Switching
+  `Model` mid-note leaves sounding notes untouched (no click) and applies to the next note; a lane
+  of Neutral voices tests a single byte mask once per 16-frame step and pays no per-sample cost.
+- **Future model-configurable tables**: new model-specific laws or tables plug into `Prepared::new`
+  and `Engine` by dispatching on `sound.model()` (at sound preparation or note-on) or per-voice
+  `Lane::mdl`, keeping `Model::Neutral` unchanged for existing sounds.
+
+What the repository also holds is fixed data and settings that are not sound-format parameters.
+They are listed here because a reader who wants to make their own sound has to know which of them
+are fixed and which are written per sound.
 
 ## The fixed data (not settings)
 
@@ -41,6 +62,8 @@ file the row names.
 | Sound blob header size | 20 | `crates/fm-core/src/sound.rs`, `blob_len` (the header before the count x (id, value) items) |
 | Output bus id | 10000 | `crates/fm-clap/src/shell.rs`, `BUS_ID` |
 | Output bus range | 0 to 8 | `crates/fm-clap/src/ffi.rs`, `params_info` (0 to `PORTS` - 1, `PORTS` 9) |
+| Model id | 10001 | `crates/fm-clap/src/shell.rs`, `MODEL_ID` (`fm_core::model::PARAM_ID`) |
+| Model range | 0 to 1 | `crates/fm-core/src/model.rs`, `0` Neutral to `COUNT` - 1 (`1` Yamaha FM-X) |
 | Layout format | `oscairn.layout` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout version | 2 | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout pages | `operators`, `voice`, `filter`, `part` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
@@ -49,10 +72,11 @@ file the row names.
 
 The output bus is a CLAP parameter (id 10000) but not a sound parameter: it is not in the
 sound format, it is held per sound context (`Slot::bus`) and it appears in a state's `sound`
-line. The sound name is held per sound context (`Main::names`) and appears in a state's
-`sound` line; it is not a parameter either. A sound's name is at most 63 bytes
-(`crates/fm-clap/src/ffi.rs`, `contexts_prepare`); the limit is code, not a setting, so it has
-no row in the table.
+line. The model selector is a CLAP parameter (id 10001) held per sound context (`Slot::model`)
+and persisted in the sound's text and binary forms only when not Neutral. The sound name is held
+per sound context (`Main::names`) and appears in a state's `sound` line; it is not a parameter
+either. A sound's name is at most 63 bytes (`crates/fm-clap/src/ffi.rs`, `contexts_prepare`); the
+limit is code, not a setting, so it has no row in the table.
 
 The layout files are not read by the plugin: they are the host's and the editor's. Their
 `pages` hold `label`, `list`, `knob`, `switch`, `selection` and `widget` elements. The operators page is
@@ -73,7 +97,7 @@ The algorithm widget's table of the 88 routings is made from `fm_core::routing::
 
 ## Making your own sound
 
-There is no model to make. A sound is the parameter values of a sound context, and the
+A sound is the parameter values (and optional `model`) of a sound context, and the
 plugin, the sound format and the state format take them in three ways:
 
 1. **In the host**, through the parameters: every parameter is automatable and stepped

@@ -4,11 +4,12 @@
 //! The CLAP types are clap-sys 0.5.0's, the platform's extensions those of its pre-generated
 //! bindings (`oscairn-clap-sys`, built on the same clap-sys types: no casts between them).
 
-use crate::shell::{Audio, Plugin, BUS_ID, PARAM_COUNT, PORTS};
+use crate::shell::{Audio, Plugin, BUS_ID, MODEL_ID, PARAM_COUNT, PORTS};
 use crate::state;
 use core::ffi::{c_char, c_void, CStr};
 use core::sync::atomic::Ordering::Relaxed;
 use fm_core::engine::{Written, BLOCK, SOUNDS};
+use fm_core::model::{self, Model};
 use fm_core::params::{index_of, PARAMS};
 use fm_core::sound::Sound;
 use oscairn_clap_sys::clap_sys::{
@@ -555,7 +556,15 @@ unsafe extern "C" fn params_info(_: *const clap_plugin, i: u32, info: *mut clap_
             let name = p.op.map_or(p.name.to_string(), |o| format!("op{}.{}", o + 1, p.name));
             (u32::from(p.id), name, module, p.min, p.max, p.default)
         }
-        None if i as usize == PARAM_COUNT - 1 => (BUS_ID, "output_bus".into(), "Output".into(), 0, 8, 0),
+        None if i as usize == PARAM_COUNT - 2 => (BUS_ID, "output_bus".into(), "Output".into(), 0, 8, 0),
+        None if i as usize == PARAM_COUNT - 1 => (
+            MODEL_ID,
+            "Model".into(),
+            "Model".into(),
+            0,
+            (model::COUNT - 1) as i16,
+            0,
+        ),
         None => return false,
     };
     info.id = id;
@@ -578,12 +587,21 @@ unsafe extern "C" fn params_value(p: *const clap_plugin, id: clap_id, value: *mu
 }
 
 fn known(id: clap_id) -> bool {
-    id == BUS_ID || u16::try_from(id).ok().and_then(index_of).is_some()
+    id == BUS_ID || id == MODEL_ID || u16::try_from(id).ok().and_then(index_of).is_some()
 }
 
 unsafe extern "C" fn params_to_text(_: *const clap_plugin, id: clap_id, v: f64, out: *mut c_char, n: u32) -> bool {
     if !known(id) || out.is_null() || n == 0 || !v.is_finite() {
         return false;
+    }
+    if id == MODEL_ID {
+        let Some(m) = u8::try_from(v.round() as i64).ok().and_then(Model::from_u8) else {
+            return false;
+        };
+        copy(m.name().as_bytes(), unsafe {
+            core::slice::from_raw_parts_mut(out, n as usize)
+        });
+        return true;
     }
     let t = match v.round() as i64 {
         0 if id == BUS_ID => "Main".to_string(),
@@ -601,6 +619,22 @@ unsafe extern "C" fn params_from_text(_: *const clap_plugin, id: clap_id, t: *co
         return false;
     };
     let t = t.trim();
+    if id == MODEL_ID {
+        let m = Model::from_name(t).or_else(|| {
+            t.parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite() && x.fract() == 0.0)
+                .and_then(|x| u8::try_from(x as i64).ok())
+                .and_then(Model::from_u8)
+        });
+        return match m {
+            Some(m) => {
+                *v = f64::from(m.as_u8());
+                true
+            }
+            None => false,
+        };
+    }
     let x = match t {
         "Main" if id == BUS_ID => Some(0.0),
         _ => t.strip_prefix("Bus ").unwrap_or(t).parse::<f64>().ok(),
@@ -726,6 +760,14 @@ unsafe extern "C" fn contexts_prepare(
                 bus = v.value as u8;
                 true
             }
+            _ if v.id == MODEL_ID && whole && (0.0..model::COUNT as f64).contains(&v.value) => {
+                if let Some(m) = Model::from_u8(v.value as u8) {
+                    sound.set_model(m);
+                    true
+                } else {
+                    false
+                }
+            }
             Ok(id) => whole && sound.set(id, v.value as i16).is_ok(),
             Err(_) => false,
         };
@@ -837,7 +879,10 @@ unsafe extern "C" fn snapshot_values(
         .iter()
         .zip(&slot.values)
         .map(|(p, v)| (u32::from(p.id), f64::from(v.load(Relaxed))))
-        .chain(core::iter::once((BUS_ID, f64::from(slot.bus.load(Relaxed)))));
+        .chain([
+            (BUS_ID, f64::from(slot.bus.load(Relaxed))),
+            (MODEL_ID, f64::from(slot.model.load(Relaxed))),
+        ]);
     for (o, (id, value)) in out.iter_mut().zip(all) {
         *o = oscairn_sound_parameter { id, value };
     }

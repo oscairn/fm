@@ -151,5 +151,17 @@ mod tests {
         ] {
             assert!(read(&broken).is_err(), "{broken}");
         }
+
+        // Neutral omits model=, Yamaha FM-X writes model=yamaha-fm-x and round-trips
+        assert!(!text.contains("model="));
+        let mut fmx = s.clone();
+        fmx.sounds[3]
+            .as_mut()
+            .unwrap()
+            .sound
+            .set_model(fm_core::model::Model::YamahaFmx);
+        let fmx_text = String::from_utf8(write(&fmx).unwrap()).unwrap();
+        assert!(fmx_text.contains("model=yamaha-fm-x"));
+        assert_eq!(read(&fmx_text), Ok(fmx));
     }
 }

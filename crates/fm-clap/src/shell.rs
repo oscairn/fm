@@ -10,6 +10,7 @@ use crate::state::{Saved, State};
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU16, AtomicU32, AtomicU8, Ordering::*};
 use fm_core::engine::{Engine, Event, Kind, Limits, NoteEnd, Prepared, BLOCK, PRESSURE, SOUNDS};
+use fm_core::model::{self, Model};
 use fm_core::params::{index_of, COUNT, PARAMS};
 use fm_core::simd::Native;
 use fm_core::sound::Sound;
@@ -27,8 +28,10 @@ pub const PORTS: usize = 9;
 const OUTS: usize = PORTS + 2;
 /// The output bus parameter's id (the sound parameters' ids are the sound format's, below 10,000).
 pub const BUS_ID: u32 = 10_000;
-/// Parameters: every sound parameter, then the output bus.
-pub const PARAM_COUNT: usize = COUNT + 1;
+/// The compiled-in model selector's parameter id (`docs/models.md`).
+pub const MODEL_ID: u32 = model::PARAM_ID as u32;
+/// Parameters: every sound parameter, then the output bus, then the model selector.
+pub const PARAM_COUNT: usize = COUNT + 2;
 /// Notes the instance keeps track of (voices, notes waiting out a key-on delay, mono keys kept).
 const NOTES: usize = 320;
 /// Core events a stretch of a block takes (a stretch ends early before an event that might not fit).
@@ -49,6 +52,7 @@ pub struct Slot {
     pub channels: AtomicU32,
     pub voices: AtomicU32,
     pub bus: AtomicU8,
+    pub model: AtomicU8,
     /// Its raw values (the audio thread writes the selected sounds', the main thread the others').
     pub values: [AtomicI16; COUNT],
     /// Prepared by the main thread while the slot is free, installed by the audio thread when it is
@@ -65,6 +69,7 @@ impl Slot {
             channels: AtomicU32::new(channels),
             voices: AtomicU32::new(0),
             bus: AtomicU8::new(0),
+            model: AtomicU8::new(Model::Neutral.as_u8()),
             values: core::array::from_fn(|i| AtomicI16::new(PARAMS.get(i).map_or(0, |p| p.default))),
             prep: UnsafeCell::new(Prepared::new(&Sound::default())),
             fresh: AtomicBool::new(false),
@@ -77,6 +82,7 @@ impl Slot {
         for (p, v) in PARAMS.iter().zip(&self.values) {
             let _ = s.set(p.id, v.load(Relaxed));
         }
+        s.set_model(Model::from_u8(self.model.load(Relaxed)).unwrap_or_default());
         s
     }
 
@@ -85,6 +91,7 @@ impl Slot {
             v.store(s.get(i), Relaxed);
         }
         self.bus.store(bus, Relaxed);
+        self.model.store(s.model().as_u8(), Relaxed);
     }
 }
 
@@ -605,6 +612,9 @@ impl Plugin {
         if id == BUS_ID {
             return Some(f64::from(slot.bus.load(Relaxed)));
         }
+        if id == MODEL_ID {
+            return Some(f64::from(slot.model.load(Relaxed)));
+        }
         let i = index_of(u16::try_from(id).ok()?)?;
         Some(f64::from(slot.values.get(i)?.load(Relaxed)))
     }
@@ -623,6 +633,14 @@ impl Plugin {
             if id == BUS_ID {
                 if let Some(v) = raw(value, 0, PORTS as i16 - 1) {
                     slot.bus.store(v as u8, Relaxed);
+                }
+                continue;
+            }
+            if id == MODEL_ID {
+                if let Some(v) = raw(value, 0, (model::COUNT - 1) as i16) {
+                    let m = Model::from_u8(v as u8).unwrap_or_default();
+                    slot.model.store(m.as_u8(), Relaxed);
+                    a.engine.set_model(usize::from(s), m);
                 }
                 continue;
             }
@@ -960,6 +978,9 @@ impl Plugin {
         if old.bus.load(Relaxed) != new.bus.load(Relaxed) {
             o.param_value(BUS_ID, f64::from(new.bus.load(Relaxed)));
         }
+        if old.model.load(Relaxed) != new.model.load(Relaxed) {
+            o.param_value(MODEL_ID, f64::from(new.model.load(Relaxed)));
+        }
     }
 
     // ---- voice budget --------------------------------------------------------------------------
@@ -1097,10 +1118,12 @@ mod tests {
     fn parameter_ids_are_unique_and_the_bus_is_apart() {
         let mut ids: Vec<u32> = PARAMS.iter().map(|p| u32::from(p.id)).collect();
         ids.push(BUS_ID);
+        ids.push(MODEL_ID);
         let n = ids.len();
         ids.sort_unstable();
         ids.dedup();
         assert_eq!((ids.len(), n), (PARAM_COUNT, PARAM_COUNT));
         assert!(PARAMS.iter().all(|p| u32::from(p.id) < BUS_ID));
+        const { assert!(BUS_ID < MODEL_ID) };
     }
 }
