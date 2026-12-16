@@ -1477,7 +1477,13 @@ fn insert(list: &mut [Rank; LEAST], n: &mut u8, r: Rank) {
     }
 }
 
-/// The engine: every object fixed size, owned by the caller.
+/// The engine: every object fixed size, owned by the caller. Fields in the order written (the
+/// voice budget's state, which rendering never touches, last) and the whole aligned to the device's
+/// first-level cache way (8 KB: 32 KB, 4-way), so that the cache sets the rendering's data falls in
+/// do not move with the allocator's place or with what the cold state at the end holds (the cost
+/// gate's cache cases, tools/cost/cg.sh).
+#[cfg_attr(not(target_env = "msvc"), repr(C, align(8192)))]
+#[cfg_attr(target_env = "msvc", repr(C, align(64)))]
 pub struct Engine {
     sounds: [Prepared; SOUNDS],
     limits: [Limits; SOUNDS],
@@ -1550,13 +1556,7 @@ struct Budget {
     born: [[Born; W]; LANES],
     listed: [[Listed; LEAST]; SOUNDS],
     listed_n: [u8; SOUNDS],
-    /// To a whole way of the device's first-level cache (32 KB, 4-way: 8 KB), so that everything
-    /// after it in memory falls in the cache sets it did without it (measured: the shared hosted
-    /// case's misses moved 10 % with the budget's state unpadded).
-    _pad: [u8; BUDGET_PAD],
 }
-const BUDGET_PAD: usize = 2536;
-const _: () = assert!(core::mem::size_of::<Budget>() == 8192);
 
 /// A listed voice as [`Engine::shed`] reads it: its lane, its serial and its place in the order
 /// (integers and floats alone, no field with a niche, so that the compiler leaves [`Budget`] after
@@ -1604,7 +1604,6 @@ const BUDGET0: Budget = Budget {
         struck: 0,
     }; LEAST]; SOUNDS],
     listed_n: [0; SOUNDS],
-    _pad: [0; BUDGET_PAD],
 };
 
 impl Engine {

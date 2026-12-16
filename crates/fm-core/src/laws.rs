@@ -641,7 +641,7 @@ pub const AMP_BEND_STEP_DB: f64 = 6.02 / 8.0;
 /// [`amp_loss_db`] on its own points' grid, for the block path: the loss as played (log2 of gain)
 /// at each whole step of straight loss (its points all fall on whole steps), silent past the last.
 #[allow(clippy::indexing_slicing)] // compile-time evaluation: an out-of-range index fails the build
-static AMP_BEND: [f32; 90] = {
+pub(crate) const AMP_BEND: [f32; 90] = {
     // (step, dB) at the carrier envelope levels 99 down to 21, then 19 down to 12
     let mut k = [0usize; 22];
     let mut db = [0.0f64; 22];
@@ -679,8 +679,9 @@ static AMP_BEND: [f32; 90] = {
 pub fn amp_loss_log2(steps: f32) -> f32 {
     let s = steps.clamp(0.0, 88.0);
     let i = s as usize; // (truncation: s is within 0-88)
-    let a = AMP_BEND.get(i).copied().unwrap_or(0.0);
-    let b = AMP_BEND.get(i.wrapping_add(1)).copied().unwrap_or(a);
+    let t = &crate::tables::BLOCK.laws.amp_bend;
+    let a = t.get(i).copied().unwrap_or(0.0);
+    let b = t.get(i.wrapping_add(1)).copied().unwrap_or(a);
     a + (b - a) * (s - i as f32)
 }
 

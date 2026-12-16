@@ -67,11 +67,30 @@ const fn window(t: f64) -> f64 {
 pub struct Block {
     pub sine: Table,
     pub forms: [Table16; 48],
+    pub laws: Laws,
+}
+
+/// The law tables the block path reads every control step (the sound LFO's amplitude bend, the
+/// filter's cutoff and least-Q curves), kept in the aligned block so that the cache sets they
+/// fall in do not depend on what the linker places before them.
+pub struct Laws {
+    pub amp_bend: [f32; 90],
+    pub cutoff_x: [f32; 193],
+    pub cutoff_hz: [f32; 193],
+    pub min_q_hz: [f32; 65],
+    pub min_q: [f32; 65],
 }
 
 pub static BLOCK: Block = Block {
     sine: build(Form::Sine),
     forms: crate::forms::FORMS_DATA,
+    laws: Laws {
+        amp_bend: crate::laws::AMP_BEND,
+        cutoff_x: crate::filter::CUTOFF_X,
+        cutoff_hz: crate::filter::CUTOFF_HZ,
+        min_q_hz: crate::filter::MIN_Q_HZ,
+        min_q: crate::filter::MIN_Q,
+    },
 };
 pub static SINE: &Table = &BLOCK.sine;
 pub static SAW16: Table = build(Form::Saw16);
