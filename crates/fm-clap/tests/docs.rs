@@ -9,7 +9,8 @@
 //! columns, the rest of the "What it does" column and the prose.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
-use fm_clap::shell::{BUS_ID, PORTS};
+use fm_clap::model;
+use fm_clap::shell::{BUS_ID, MODEL_ID, PORTS};
 use fm_clap::state;
 use fm_core::coverage;
 use fm_core::params::PARAMS;
@@ -84,11 +85,15 @@ fn parameters_md_matches_the_parameter_list() {
     assert_eq!(compact.2, "compact", "Layouts/fm-compact.json: screen mode");
     assert_eq!(pages, compact.3, "the two layout files do not have the same pages");
     assert_eq!(ids, compact.4, "the two layout files put parameters on different pages");
-    let expected: Vec<u32> = PARAMS.iter().map(|p| u32::from(p.id)).chain([BUS_ID]).collect();
+    let expected: Vec<u32> = PARAMS
+        .iter()
+        .map(|p| u32::from(p.id))
+        .chain([BUS_ID, MODEL_ID])
+        .collect();
     let got: Vec<u32> = doc.iter().map(|c| c[0].parse().unwrap()).collect();
     assert_eq!(
         got, expected,
-        "docs/parameters.md must list every parameter id once, in code order (the core's PARAMS, then the output bus)"
+        "docs/parameters.md must list every parameter id once, in code order (the core's PARAMS, then the output bus, then model)"
     );
     for (p, cells) in PARAMS.iter().zip(&doc) {
         let id = u32::from(p.id);
@@ -120,7 +125,7 @@ fn parameters_md_matches_the_parameter_list() {
         let shown = ids.get(&id).map_or("none".to_string(), |v| v.join(", "));
         assert_eq!(cells[8], shown, "parameter {id} ({name}): pages");
     }
-    let bus = doc.last().unwrap();
+    let bus = &doc[doc.len() - 2];
     assert_eq!(bus[1], "output_bus", "the output bus row: name");
     assert_eq!(bus[2], "Output", "the output bus row: module");
     assert_eq!(
@@ -129,6 +134,21 @@ fn parameters_md_matches_the_parameter_list() {
         "the output bus row: min, max, default"
     );
     assert_eq!(bus[6], "yes", "the output bus row: stepped");
+
+    let model_row = doc.last().unwrap();
+    assert_eq!(model_row[1], "model", "the model row: name");
+    assert_eq!(model_row[2], "Model", "the model row: module");
+    assert_eq!(
+        (model_row[3].as_str(), model_row[5].as_str()),
+        ("0", "0"),
+        "the model row: min, default"
+    );
+    assert_eq!(model_row[6], "yes", "the model row: stepped");
+    assert_eq!(model_row[8], "none", "the model row: not on player layout pages");
+    assert!(
+        !ids.contains_key(&MODEL_ID),
+        "Model parameter must not appear on Layouts/fm.json player pages"
+    );
 }
 
 #[test]
@@ -143,6 +163,7 @@ fn models_md_matches_the_hidden_settings() {
             "Sound blob header size",
             "Output bus id",
             "Output bus range",
+            "Model id",
             "Layout format",
             "Layout version",
             "Layout pages",
@@ -161,6 +182,7 @@ fn models_md_matches_the_hidden_settings() {
         "Sound blob header size",
         "Output bus id",
         "Output bus range",
+        "Model id",
         "Layout format",
         "Layout version",
         "Layout pages",
@@ -208,6 +230,7 @@ fn models_md_matches_the_hidden_settings() {
         format!("0 to {}", PORTS - 1),
         "Output bus range"
     );
+    assert_eq!(value("Model id"), MODEL_ID.to_string(), "Model id");
     let (format, version, mode, pages, _) = layout("../../Layouts/fm.json");
     let compact = layout("../../Layouts/fm-compact.json");
     assert_eq!(value("Layout format"), format, "Layout format");
@@ -234,4 +257,48 @@ fn models_md_matches_the_hidden_settings() {
     );
     let documented: BTreeSet<String> = value("Layout element kinds").split(", ").map(str::to_string).collect();
     assert_eq!(documented, kinds, "Layout element kinds");
+}
+
+#[test]
+fn models_md_and_schema_agree_with_reader() {
+    // Every member in `model::FIELDS` appears in docs/model.schema.json and docs/models.md.
+    let schema = fs::read_to_string("../../docs/model.schema.json").unwrap();
+    for field in model::FIELDS {
+        assert!(
+            schema.contains(&format!("\"{field}\"")),
+            "docs/model.schema.json is missing field {field}"
+        );
+    }
+    let md = fs::read_to_string("../../docs/models.md").unwrap();
+    let table_fields: Vec<String> = rows("../../docs/models.md", |c| model::FIELDS.contains(&c))
+        .into_iter()
+        .map(|r| r[0].clone())
+        .collect();
+    let expected: Vec<String> = model::FIELDS.iter().map(|s| (*s).to_string()).collect();
+    assert_eq!(
+        table_fields, expected,
+        "docs/models.md member table must match model::FIELDS"
+    );
+
+    // Every ```json block in docs/models.md parses with the plugin's strict reader.
+    let mut blocks = 0usize;
+    let mut in_json = false;
+    let mut buf = String::new();
+    for line in md.lines() {
+        if line.trim() == "```json" {
+            in_json = true;
+            buf.clear();
+        } else if in_json && line.trim() == "```" {
+            in_json = false;
+            model::parse(&buf).unwrap_or_else(|e| panic!("docs/models.md JSON block failed to parse: {e}"));
+            blocks += 1;
+        } else if in_json {
+            buf.push_str(line);
+            buf.push('\n');
+        }
+    }
+    assert!(
+        blocks >= 2,
+        "expected minimal and complete model JSON blocks in docs/models.md"
+    );
 }

@@ -22,6 +22,27 @@ def conf():
     return out
 
 
+def asset_parts(c=None):
+    """Parse ASSET_PARTS: semicolon-separated '<id> <version> <folder> [name]' entries."""
+    c = conf() if c is None else c
+    raw = c.get('ASSET_PARTS', '').strip()
+    if not raw:
+        return []
+    out = []
+    for entry in raw.split(';'):
+        entry = entry.strip()
+        if not entry:
+            continue
+        parts = entry.split(None, 3)
+        if len(parts) < 3:
+            raise SystemExit(f'release_conf: ASSET_PARTS entry {entry!r} must be "<id> <version> <folder> [name]"')
+        asset_id, version, folder = parts[0], parts[1], parts[2]
+        name = parts[3] if len(parts) == 4 else f"{c['PACKAGE_NAME']} {folder.lower()}"
+        out.append({'id': asset_id, 'version': version, 'folder': folder, 'name': name,
+                    'file': f'{asset_id}-{version}.zip'})
+    return out
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:

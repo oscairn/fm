@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oscairn.org/schemas/fm/model-v1.json",
+  "title": "Oscairn FM model (version 1)",
+  "description": "An FM instrument model file for org.oscairn.fm. Every optional member left out takes the built-in Neutral model's value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "version", "id", "name"],
+  "properties": {
+    "kind": {
+      "const": "org.oscairn.fm/model",
+      "description": "What the file is."
+    },
+    "version": {
+      "const": 1,
+      "description": "The format version."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._-]+$",
+      "description": "The model's stable reverse-DNS identity. Saved states name the model by it."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+      "description": "Display name shown by the plugin for the Model parameter."
+    },
+    "notes": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "Free text documenting where the model's values come from. Not read by the engine."
+    },
+    "carrier_full_dbfs": {
+      "type": "number",
+      "minimum": -48.0,
+      "maximum": 0.0,
+      "description": "Peak level of a lone full-level sine carrier on routing 1, in dBFS."
+    },
+    "carrier_level_db": {
+      "type": "array",
+      "minItems": 17,
+      "maxItems": 17,
+      "items": {
+        "type": "number",
+        "minimum": -120.0,
+        "maximum": 0.0
+      },
+      "description": "Carrier operator level curve (dB relative to level 99) at the 17 knots 12..20, 30..90, 99; non-decreasing, ending at 0."
+    },
+    "modulator_level_db": {
+      "type": "array",
+      "minItems": 32,
+      "maxItems": 32,
+      "items": {
+        "type": "number",
+        "minimum": -120.0,
+        "maximum": 12.0
+      },
+      "description": "Modulator operator level curve (dB relative to 4 pi rad) at the 32 knots 6, 9, ..., 99; non-decreasing."
+    },
+    "feedback_scale": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 4.0,
+      "description": "Multiplier on operator feedback phase deviation."
+    },
+    "carrier_feedback": {
+      "type": "array",
+      "minItems": 8,
+      "maxItems": 8,
+      "items": {
+        "type": "number",
+        "minimum": 0.0,
+        "maximum": 4.0
+      },
+      "description": "Carrier self-feedback scaling factor for feedback levels 0 to 7."
+    },
+    "attack_time_scale": {
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 4.0,
+      "description": "Multiplier on operator envelope attack times."
+    },
+    "decay_time_scale": {
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 4.0,
+      "description": "Multiplier on operator envelope decay 1 and decay 2 times."
+    },
+    "release_time_scale": {
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 4.0,
+      "description": "Multiplier on operator envelope release times."
+    },
+    "attack_over_db": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 12.0,
+      "description": "Overshoot above full level that a rising envelope segment approaches, in dB."
+    },
+    "attack_start_db": {
+      "type": "number",
+      "minimum": 24.0,
+      "maximum": 96.0,
+      "description": "Minimum depth below full level where an attack segment starts, in dB."
+    },
+    "velocity_scale": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 2.0,
+      "description": "Multiplier on operator level velocity sensitivity (dB)."
+    },
+    "filter_cutoff_offset_cents": {
+      "type": "number",
+      "minimum": -2400.0,
+      "maximum": 2400.0,
+      "description": "Offset added to the filter cutoff frequency, in cents."
+    },
+    "filter_resonance_scale": {
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 4.0,
+      "description": "Multiplier on the filter Q."
+    }
+  }
+}

@@ -106,19 +106,29 @@ pub const SILENT_DB: f64 = -200.0;
 
 /// Operator level 0-99 of a carrier: dB against level 99.
 pub fn carrier_level_db(l: i32) -> f64 {
+    carrier_level_db_with(l, &CARRIER_LEVEL_DB)
+}
+
+/// Operator level 0-99 of a carrier using a model's 17-knot dB table.
+pub fn carrier_level_db_with(l: i32, table: &[f64; 17]) -> f64 {
     if l < SILENT_BELOW {
         SILENT_DB
     } else {
-        interpolate(&LEVEL_X, &CARRIER_LEVEL_DB, f64::from(l))
+        interpolate(&LEVEL_X, table, f64::from(l))
     }
 }
 
 /// Operator level 0-99 of a modulator: dB of its modulation index against 4 pi radians.
 pub fn modulator_level_db(l: i32) -> f64 {
+    modulator_level_db_with(l, &MOD_LEVEL_DB)
+}
+
+/// Operator level 0-99 of a modulator using a model's 32-knot dB table.
+pub fn modulator_level_db_with(l: i32, table: &[f64; 32]) -> f64 {
     if l < 6 {
         SILENT_DB
     } else {
-        interpolate(&MOD_LEVEL_X, &MOD_LEVEL_DB, f64::from(l.min(99)))
+        interpolate(&MOD_LEVEL_X, table, f64::from(l.min(99)))
     }
 }
 
@@ -137,11 +147,16 @@ pub fn carrier_eg_db(l: i32) -> f64 {
 
 /// A modulator's envelope level 0-99: dB against 99, on the modulator level curve in steps of two.
 pub fn modulator_eg_db(l: i32) -> f64 {
+    modulator_eg_db_with(l, &MOD_LEVEL_DB)
+}
+
+/// A modulator's envelope level 0-99 using a model's 32-knot modulator level curve.
+pub fn modulator_eg_db_with(l: i32, table: &[f64; 32]) -> f64 {
     let l = l.clamp(0, 99) | 1;
     if l < 6 {
         SILENT_DB
     } else {
-        modulator_level_db(l) - at(&MOD_LEVEL_DB, 31)
+        modulator_level_db_with(l, table) - at(table, 31)
     }
 }
 
@@ -1138,14 +1153,14 @@ const HOLD_MS: [f64; 100] = [
     5758.167, 5758.157, 6579.92, 7676.485, 7676.485, 9211.335, 11515.33, 11515.37, 13159.5, 13159.5, 15354.68,
     18423.75, 18423.76, 23031.47, 26320.91, 26320.65, 30708.3, 36849.63, 36849.59, 46062.16, 46062.14,
 ];
-const LEVEL_X: [f64; 17] = [
+pub const LEVEL_X: [f64; 17] = [
     12., 13., 14., 15., 16., 17., 18., 19., 20., 30., 40., 50., 60., 70., 80., 90., 99.,
 ];
 const EG_LEVEL_DB: [f64; 17] = [
     -74.03, -70.67, -69.53, -68.86, -65.8, -65.8, -63.84, -63.02, -60.31, -51.92, -44.1, -36.38, -28.79, -21.24, -13.7,
     -6.167, 0.0,
 ];
-const CARRIER_LEVEL_DB: [f64; 17] = [
+pub const CARRIER_LEVEL_DB: [f64; 17] = [
     -74.03, -70.67, -69.53, -68.86, -68.61, -65.8, -63.84, -63.38, -61.06, -52.81, -44.84, -37.14, -29.55, -21.99,
     -14.45, -6.921, 0.0,
 ];
@@ -1153,16 +1168,16 @@ const CARRIER_EG_X: [f64; 13] = [21., 25., 31., 35., 41., 45., 51., 55., 61., 71
 const CARRIER_EG_DB: [f64; 13] = [
     -60.17, -57.41, -51.77, -48.67, -43.95, -40.83, -36.23, -33.20, -28.64, -21.09, -13.55, -6.02, 0.0,
 ];
-const MOD_LEVEL_X: [f64; 32] = [
+pub const MOD_LEVEL_X: [f64; 32] = [
     6., 9., 12., 15., 18., 21., 24., 27., 30., 33., 36., 39., 42., 45., 48., 51., 54., 57., 60., 63., 66., 69., 72.,
     75., 78., 81., 84., 87., 90., 93., 96., 99.,
 ];
-const MOD_LEVEL_DB: [f64; 32] = [
+pub const MOD_LEVEL_DB: [f64; 32] = [
     -83.86, -77.63, -71.98, -66.41, -63.35, -60.17, -57.84, -55.5, -53.21, -50.92, -48.63, -46.36, -44.08, -41.81,
     -39.55, -37.28, -35.02, -32.76, -30.5, -28.24, -25.98, -23.72, -21.46, -19.2, -16.94, -14.68, -12.42, -10.17,
     -7.909, -5.651, -3.393, -1.132,
 ];
-const CARRIER_FEEDBACK: [f64; 8] = [1.0, 0.18451, 0.18445, 0.18446, 0.18446, 0.18446, 0.18453, 0.18554];
+pub const CARRIER_FEEDBACK: [f64; 8] = [1.0, 0.18451, 0.18445, 0.18446, 0.18446, 0.18446, 0.18453, 0.18554];
 const ROUTING_GAIN_DB: [f64; 88] = [
     0.0, 6.021, 6.021, 6.021, 6.021, 3.011, 1.505, 1.505, 9.031, 9.031, 9.031, 9.031, 6.021, 6.021, 9.031, 9.031,
     9.031, 9.031, 9.031, 9.031, 9.031, 9.031, 9.031, 13.55, 13.55, 13.55, 6.021, 6.021, 3.011, 3.011, 3.011, 1.505,

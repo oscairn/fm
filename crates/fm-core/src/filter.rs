@@ -11,6 +11,7 @@
 
 use crate::engine::STEP;
 use crate::laws::{self, interpolate};
+use crate::model::Model;
 use crate::params::{Common, Filter as P, Part};
 use crate::simd::{scalar, F4, W};
 use crate::sound::Sound;
@@ -363,8 +364,9 @@ pub struct Laws {
     /// of the wide band-pass's upper and lower edges; the edges in cutoff values; the dual types'
     /// second section's F ratio (distance), or the 18 dB "s" type's.
     value: f32,
-    resonance: i32,
+    resonance: u8,
     q: f32,
+    cutoff_scale: f32,
     hz: [f32; 2],
     width: [f32; 2],
     ratio2: f32,
@@ -415,8 +417,13 @@ struct Note {
 }
 
 impl Laws {
-    /// From the sound `s` and its sound LFO destinations (number, depth).
+    /// From the sound `s` and its sound LFO destinations (number, depth), using the built-in model.
     pub fn new(s: &Sound, dests: &[(i32, i32); 3]) -> Laws {
+        Laws::new_with_model(s, dests, &Model::neutral())
+    }
+
+    /// From the sound `s`, its sound LFO destinations (number, depth) and the active [`Model`].
+    pub fn new_with_model(s: &Sound, dests: &[(i32, i32); 3], model: &Model) -> Laws {
         let g = |i: usize| i32::from(s.get(i));
         let f = |k: P| g(k as usize);
         let fi = |k: P, i: usize| g((k as usize).wrapping_add(i));
@@ -443,8 +450,9 @@ impl Laws {
             on: kind != Kind::Thru || gain != 1.0,
             pan_on: false,
             value: value as f32,
-            resonance,
-            q: q(resonance) as f32,
+            resonance: resonance as u8,
+            q: (q(resonance) * model.filter_resonance_scale) as f32,
+            cutoff_scale: laws::exp2(model.filter_cutoff_offset_cents / 1200.0) as f32,
             hz: [0.0; 2],
             width: [hi as f32, lo as f32],
             ratio2: if kind == Kind::Lp18S {
@@ -498,9 +506,10 @@ impl Laws {
     /// value moved by `values`.
     fn cutoffs(&self, values: f32) -> [f32; 2] {
         let v = self.value + values;
+        let s = self.cutoff_scale;
         match self.kind {
-            Kind::BpWide => [cutoff_hz(v + self.width[0]), cutoff_hz(v - self.width[1])],
-            _ => [cutoff_hz(v), 0.0],
+            Kind::BpWide => [cutoff_hz(v + self.width[0]) * s, cutoff_hz(v - self.width[1]) * s],
+            _ => [cutoff_hz(v) * s, 0.0],
         }
     }
 
@@ -1044,11 +1053,10 @@ impl Voices {
         };
         // the sound LFO's and the boxes' resonance steps: the damping times 2^(-steps / 16)
         let dscale = if f.slfo_res != 0.0 || bx.1 != 0.0 {
-            let res = f
-                .resonance
+            let res = i32::from(f.resonance)
                 .saturating_add((sv * f.slfo_res + bx.1) as i32)
                 .clamp(0, 127);
-            scalar::F::<1>::splat((f.resonance as f32 - res as f32) / 16.0 - 8.0)
+            scalar::F::<1>::splat((f32::from(f.resonance) - res as f32) / 16.0 - 8.0)
                 .exp2()
                 .0[0]
                 * 256.0

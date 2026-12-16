@@ -1,16 +1,162 @@
-# Models, presets and hidden settings
+# Models and hidden settings
 
-This plugin has **no model, preset or voicing data**. There is no model struct, no model
-file format, no model asset type, no model selector and no shipped preset: the engine is
-activated with the sound contexts' parameter values and plays nothing else
-(`crates/fm-clap/src/shell.rs`, `activate`, `publish` and `load`; the core's `Engine::new`
-takes a sample rate only). Every parameter's default comes from the parameter table
-(`crates/fm-core/src/params.rs`, `PARAMS`) and no parameter's default is set by a model, so
-the "Model default" column of [parameters.md](parameters.md) says No on every row.
+An FM **model** is the instrument-specific data applied when turning raw parameter values into
+physical quantities: carrier and modulator level curves, feedback scaling, envelope time scaling
+and attack rise constants, velocity sensitivity scaling, and filter cutoff and resonance scaling.
+In the core it is `fm_core::model::Model` (`crates/fm-core/src/model.rs`); sounds are prepared
+with `Prepared::new_with_model` (`crates/fm-core/src/engine.rs`).
 
-What the repository does hold is data of other kinds, and the settings that are not CLAP
-parameters. They are listed here because a reader who wants to make their own sound has to
-know which of them are fixed and which are written per sound.
+The parameters are in [parameters.md](parameters.md). No model sets a parameter's default: every
+parameter default comes from `crates/fm-core/src/params.rs` (`PARAMS`), so the "Model default"
+column of [parameters.md](parameters.md) says No on every row.
+
+## What a model is
+
+A model is a **data file**, not compiled code: one JSON object of kind `org.oscairn.fm/model`,
+format version 1, read by `crates/fm-clap/src/model.rs`. `docs/model.schema.json` is its schema.
+The FM plugin ships `Models/yamaha-fm-x.json`, packed as the Format 4 asset library
+`org.oscairn.fm.models` (see [Packaging](#packaging)).
+
+The one model in the code is the **built-in** model, `Model::neutral()`, id
+`org.oscairn.fm.neutral`, name `Neutral`: what the plugin plays with zero files installed, and
+the value of every field a model file leaves out.
+
+The plugin lists `Neutral` at index 0 followed by every valid model file it finds, sorted by `id`
+([Installing](#installing)); the `model` CLAP parameter (id 10001) chooses one
+([Selecting](#selecting)).
+
+## The file format
+
+```json
+{
+  "kind": "org.oscairn.fm/model",
+  "version": 1,
+  "id": "com.example.fm.bright",
+  "name": "Bright"
+}
+```
+
+That is a whole, valid model: the built-in `Neutral` model under another name. The rules, which
+both the reader (`crates/fm-clap/src/model.rs`) and `docs/model.schema.json` enforce:
+
+- The file is a JSON object of at most 1 MiB (`MAX_FILE_BYTES`).
+- `kind` must be `"org.oscairn.fm/model"` and `version` must be `1`; anything else is refused.
+- Any member not defined by the format is refused (`unknown field ...`).
+- Every member is checked for its type, range and exact array length. A value out of range is
+  refused, not clamped.
+- Any optional member left out takes `Model::neutral()`'s value, so older files continue to load.
+
+| Member | Type | Required | Range | Meaning |
+| --- | --- | --- | --- | --- |
+| `kind` | const | yes | `"org.oscairn.fm/model"` | What the file is. |
+| `version` | const | yes | `1` | The format version. |
+| `id` | string | yes | 1 to 128 ASCII chars: letters, digits, `.`, `-`, `_` | Stable reverse-DNS model identity. Saved states name the model by it. |
+| `name` | string | yes | 1 to 64 bytes, no control characters | Display name shown by the plugin. |
+| `notes` | string | no | 1 to 4096 bytes | Free text describing the model's source. Not read by the engine. |
+| `carrier_full_dbfs` | number | no | -48 to 0 | `Model.carrier_full_dbfs`: peak level of a lone full-level sine carrier on routing 1, in dBFS (default `-17.64`). |
+| `carrier_level_db` | array | no | 17 numbers, -120 to 0, non-decreasing, last entry 0 | `Model.carrier_level_db`: carrier level curve (dB re 99) at knots 12..20, 30..90, 99. |
+| `modulator_level_db` | array | no | 32 numbers, -120 to 12, non-decreasing | `Model.modulator_level_db`: modulator level curve (dB re 4 pi rad) at knots 6, 9, ..., 99. |
+| `feedback_scale` | number | no | 0 to 4 | `Model.feedback_scale`: multiplier on operator feedback phase deviation (default `1.0`). |
+| `carrier_feedback` | array | no | 8 numbers, 0 to 4 | `Model.carrier_feedback`: carrier self-feedback scaling at feedback levels 0 to 7. |
+| `attack_time_scale` | number | no | 0.25 to 4 | `Model.attack_time_scale`: multiplier on operator envelope attack times (default `1.0`). |
+| `decay_time_scale` | number | no | 0.25 to 4 | `Model.decay_time_scale`: multiplier on operator envelope decay 1 and decay 2 times (default `1.0`). |
+| `release_time_scale` | number | no | 0.25 to 4 | `Model.release_time_scale`: multiplier on operator envelope release times (default `1.0`). |
+| `attack_over_db` | number | no | 0.1 to 12 | `Model.attack_over_db`: overshoot above full level approached by rising envelope segments, in dB (default `1.52`). |
+| `attack_start_db` | number | no | 24 to 96 | `Model.attack_start_db`: minimum depth below full level where an attack starts, in dB (default `56.3`). |
+| `velocity_scale` | number | no | 0 to 2 | `Model.velocity_scale`: multiplier on operator level velocity sensitivity in dB (default `1.0`). |
+| `filter_cutoff_offset_cents` | number | no | -2400 to 2400 | `Model.filter_cutoff_offset_cents`: offset added to filter cutoff frequency, in cents (default `0.0`). |
+| `filter_resonance_scale` | number | no | 0.25 to 4 | `Model.filter_resonance_scale`: multiplier on filter Q (default `1.0`). |
+
+## Shipped models
+
+| File | Id | Name | Summary |
+| --- | --- | --- | --- |
+| (built in) | `org.oscairn.fm.neutral` | Neutral | Built-in defaults (`Model::neutral()`). Always available at index 0 with zero files installed. |
+| `Models/yamaha-fm-x.json` | `org.oscairn.fm.yamaha-fm-x` | Yamaha FM-X | Measured Yamaha FM-X level curves, carrier self-feedback ratios, and envelope rise constants. |
+
+## A complete model
+
+`crates/fm-clap/tests/docs.rs` reads this block with the plugin's reader so it stays valid:
+
+```json
+{
+  "kind": "org.oscairn.fm/model",
+  "version": 1,
+  "id": "com.example.fm.worked-example",
+  "name": "Worked example",
+  "notes": "Illustrative values only: slightly brighter filter and snappier attack.",
+  "carrier_full_dbfs": -17.64,
+  "carrier_level_db": [
+    -74.03, -70.67, -69.53, -68.86, -68.61, -65.8, -63.84, -63.38, -61.06,
+    -52.81, -44.84, -37.14, -29.55, -21.99, -14.45, -6.921, 0.0
+  ],
+  "modulator_level_db": [
+    -83.86, -77.63, -71.98, -66.41, -63.35, -60.17, -57.84, -55.5,
+    -53.21, -50.92, -48.63, -46.36, -44.08, -41.81, -39.55, -37.28,
+    -35.02, -32.76, -30.5, -28.24, -25.98, -23.72, -21.46, -19.2,
+    -16.94, -14.68, -12.42, -10.17, -7.909, -5.651, -3.393, -1.132
+  ],
+  "feedback_scale": 1.1,
+  "carrier_feedback": [1.0, 0.18451, 0.18445, 0.18446, 0.18446, 0.18446, 0.18453, 0.18554],
+  "attack_time_scale": 0.8,
+  "decay_time_scale": 1.0,
+  "release_time_scale": 1.0,
+  "attack_over_db": 1.52,
+  "attack_start_db": 56.3,
+  "velocity_scale": 1.0,
+  "filter_cutoff_offset_cents": 200.0,
+  "filter_resonance_scale": 1.0
+}
+```
+
+## Validating
+
+```sh
+cargo run --release -p fmbench --bin model-check -- Models/yamaha-fm-x.json
+```
+
+prints `<file>: ok, <id> "<name>"`, or `refused:` and why, with the same reader the plugin uses,
+and exits non-zero when a file is refused.
+
+## Packaging
+
+Shipped models are bundled as a Format 4 `assets` part (oscairn RFC 0050): `ASSET_PARTS` in
+`tools/release/release.conf` declares `org.oscairn.fm.models 1.0.0 Models Oscairn FM models`.
+`tools/release/manifest.py` validates every `Models/*.json` file with `model-check`, zips
+`Models/` deterministically as `org.oscairn.fm.models-<version>.zip`, lists it in `assets`, and
+names it in `plugins[0].assets`. `tools/release/selfcheck.py` verifies the archive and manifest.
+
+## Installing
+
+When an instance starts (`init`), it lists `Neutral` at index 0 and scans for `Models/*.json`:
+
+- **Under Oscairn** (a host providing `oscairn.assets` draft 2 to 4): `library_root` for
+  `org.oscairn.fm.models` (version `1.0.0` or later) and `org.oscairn.fm.user-models` (user
+  models, installed without recompiling), reading `<root>/Models/*.json`.
+- **Under any other CLAP host:** `Oscairn FM/Models` and `Models` beside the `.clap` bundle.
+
+Valid models are deduplicated by `id` (keeping the first seen), sorted by `id` after `Neutral`,
+and capped at 64 models (`MAX_MODELS`). Refused files are logged via `CLAP_EXT_LOG` (or stderr).
+
+## Selecting and per-note latching
+
+The **Model** CLAP parameter (`model`, id `10001`, module `Model`) is stepped `0..N-1` and is not
+shown on the player layout pages (`Layouts/fm.json`, `Layouts/fm-compact.json`).
+
+1. When a value arrives in `process` or `flush`, the requested index is recorded atomically and
+   the host is asked for `on_main_thread`.
+2. On the main thread, the model file is re-read and validated, then published to the audio thread
+   through a wait-free triple buffer (no locks, no allocations on the audio thread).
+3. At the start of the next block, the engine latches every currently sounding lane onto the
+   prepared sound it started with and re-prepares the sound contexts for the new model. Sounding
+   notes keep the model they started with through release; new notes play the newly selected model.
+
+## Compatibility of saved states
+
+States (`crates/fm-clap/src/state.rs`) save the loaded model's stable `id` on a `model <id>` line
+after `selected ...`, and omit that line when the loaded model is `Neutral` so every state saved
+under `Neutral` remains byte-for-byte compatible with prior versions. Loading a state whose model
+id is not installed logs a warning and falls back safely to `Neutral`.
 
 ## The fixed data (not settings)
 
@@ -21,9 +167,6 @@ know which of them are fixed and which are written per sound.
 | The laws | `crates/fm-core/src/laws.rs` | the measured level, envelope, feedback, pitch, LFO, filter and pan tables and curves |
 | The controller box curves | `crates/fm-core/src/curves_data.rs` | the measured preset curves a box's bank, type and parameters select |
 | The controller box sources and destinations | `crates/fm-core/src/boxes.rs` | the reference's source and destination numbers the box parameters use |
-
-None of these is a parameter and none is written by a sound or a state; a change to any of
-them is a change to the code.
 
 ## Hidden settings
 
@@ -41,58 +184,12 @@ file the row names.
 | Sound blob header size | 20 | `crates/fm-core/src/sound.rs`, `blob_len` (the header before the count x (id, value) items) |
 | Output bus id | 10000 | `crates/fm-clap/src/shell.rs`, `BUS_ID` |
 | Output bus range | 0 to 8 | `crates/fm-clap/src/ffi.rs`, `params_info` (0 to `PORTS` - 1, `PORTS` 9) |
+| Model id | 10001 | `crates/fm-clap/src/shell.rs`, `MODEL_ID` |
 | Layout format | `oscairn.layout` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout version | 2 | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout pages | `operators`, `voice`, `filter`, `part` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout screen modes | `full`, `compact` | `Layouts/fm.json` (`full`), `Layouts/fm-compact.json` (`compact`) |
 | Layout element kinds | `knob`, `label`, `list`, `selection`, `switch`, `widget` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
-
-The output bus is a CLAP parameter (id 10000) but not a sound parameter: it is not in the
-sound format, it is held per sound context (`Slot::bus`) and it appears in a state's `sound`
-line. The sound name is held per sound context (`Main::names`) and appears in a state's
-`sound` line; it is not a parameter either. A sound's name is at most 63 bytes
-(`crates/fm-clap/src/ffi.rs`, `contexts_prepare`); the limit is code, not a setting, so it has
-no row in the table.
-
-The layout files are not read by the plugin: they are the host's and the editor's. Their
-`pages` hold `label`, `list`, `knob`, `switch`, `selection` and `widget` elements. The operators page is
-five `widget` elements sharing one `selection` named `operator` (the operator table chooses it; the selection's own
-buttons are hidden by a rule that is never true), whose files are in `Layouts/widgets/` and which name the parameters they
-draw by id: `operators.slint` (each operator's level, coarse ratio, fine, mode and detune: 40
-parameters), `algorithm.slint` (the algorithm and feedback, ids 30 and 31), `envelopes.slint` (each
-operator's four envelope times and levels and its output level: 72 parameters), `stages.slint` (the chosen operator's
-envelope stages: 64) and `scaling.slint` (its key scaling and velocity: 64), each in the order its file says.
-Each has a `fallback` element (a `list` or a `label`) for a host that does not draw widgets. The
-widgets' parameters are the ones the plugin reports through `oscairn.ui`'s `param_hint`
-(`crates/fm-clap/src/ffi.rs`, `view_field` and `FM_VIEW`, view 1), by their ids; that mapping is
-code, not a setting, and no file states it.
-
-The algorithm widget's table of the 88 routings is made from `fm_core::routing::ROUTINGS` by
-`crates/fm-clap/tests/widget_tables.rs`, which fails when `algorithm.slint` differs from it
-(`FM_WRITE_TABLE=1` rewrites it).
-
-## Making your own sound
-
-There is no model to make. A sound is the parameter values of a sound context, and the
-plugin, the sound format and the state format take them in three ways:
-
-1. **In the host**, through the parameters: every parameter is automatable and stepped
-   ([parameters.md](parameters.md)); a `CLAP_EVENT_PARAM_VALUE` acts on the sound its
-   `channel` selects, or with channel -1 on every sound a channel selects.
-2. **As a sound**, in the sound format's text form (`docs/sound-format.md`): a first line
-   `fm-sound/1`, then `name=value` items, operator parameters as `op1.name` to `op8.name`.
-   `oscairn.sound-contexts`' `prepare` takes that text and parameter values
-   (`crates/fm-clap/src/ffi.rs`, `contexts_prepare`), and `tools/fmbench` reads the same
-   form (`fmbench coverage SOUND`).
-3. **As a state**, in the state text form (`crates/fm-clap/src/state.rs`, and
-   `docs/plugin.md`, "State"): `fm-state 1`, a `selected` line with the sound each MIDI
-   channel selects, then each prepared sound with its slot, output bus and name, its sound in
-   the sound format's text form, and `end`.
-
-A sound that names no parameter keeps every default in [parameters.md](parameters.md); a
-state that names no sound leaves slot 0 at its defaults. Both forms refuse anything
-malformed whole (`crates/fm-clap/src/state.rs`, `read`; `crates/fm-core/src/sound.rs`,
-`from_text` and `from_blob`).
 
 ## Adding a parameter
 

@@ -1,8 +1,9 @@
 # Parameters
 
-The FM plugin (`org.oscairn.fm`, `crates/fm-clap`) has 1016 CLAP parameters: every sound
-parameter of the sound format (`crates/fm-core/src/params.rs`, `PARAMS`, 1015 of them)
-and the output bus (CLAP id 10000, `crates/fm-clap/src/shell.rs`, `BUS_ID`). This file
+The FM plugin (`org.oscairn.fm`, `crates/fm-clap`) has 1017 CLAP parameters: every sound
+parameter of the sound format (`crates/fm-core/src/params.rs`, `PARAMS`, 1015 of them),
+the output bus (CLAP id 10000, `crates/fm-clap/src/shell.rs`, `BUS_ID`), and the model
+selector (CLAP id 10001, `crates/fm-clap/src/shell.rs`, `MODEL_ID`). This file
 lists every one. The table is checked against the code by `crates/fm-clap/tests/docs.rs`: the
 ids, names, modules, minimums, maximums, defaults, stepped flags and layout pages must match
 `fm_core::params::PARAMS`, the module and name rules in `crates/fm-clap/src/ffi.rs`
@@ -29,13 +30,15 @@ ranges, `docs/sound-format.md`).
   `crates/fm-clap/src/shell.rs`); a host's double is rounded and clamped to the range
   (`raw`), and the cutoff break points are taken only while they stay ascending.
 - Value text is the integer (`params_to_text`); the output bus shows `Main` for 0 and
-  `Bus n` otherwise, and text back is the integer or `Bus n` (`params_from_text`).
+  `Bus n` otherwise, and text back is the integer or `Bus n` (`params_from_text`). The model
+  parameter shows the model's display name (`Neutral` for 0) and accepts a model name, id, or
+  index.
 - A `CLAP_EVENT_PARAM_VALUE` acts on the sound its `channel` selects, or with channel -1
   on every sound a channel selects; `get_value` shows the sound channel 0 selects. A
   parameter takes effect at the start of the next stretch the sound renders in (a
   preparation), not at its frame (`docs/plugin.md`, "Coalescing").
 - The module string is `Common` (ids 0-40), `Filter` (100-134), `Part` (200-255),
-  `Controllers` (256-555), `Operator n` (1000 + 100 op + k) or `Output` (10000).
+  `Controllers` (256-555), `Operator n` (1000 + 100 op + k), `Output` (10000) or `Model` (10001).
 - The saved state (`crates/fm-clap/src/state.rs`) holds every sound parameter of a sound
   in the sound format's text form, not one value per parameter; a parameter a state does
   not name keeps the default below. The output bus is part of the state's `sound` line.
@@ -59,11 +62,9 @@ detune and four envelope times and levels; key scaling and level velocity are on
 
 ## The table
 
-"Model default" says whether a model sets the parameter's default. This plugin has no
-model, preset or voicing data at all: it activates its engine with the sound contexts'
-parameter values (`crates/fm-clap/src/shell.rs`, `activate` and `publish`) and no
-parameter takes a default from a model, so every row says No. See
-[models.md](models.md).
+"Model default" says whether a model sets the parameter's default. No FM model sets parameter
+defaults: every parameter default comes from `crates/fm-core/src/params.rs` (`PARAMS`), so every
+row says No. See [models.md](models.md).
 
 | Id | Name | Module | Min | Max | Default | Stepped | Unit / value labels | Pages | Model default | What it does |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1083,3 +1084,4 @@ parameter takes a default from a model, so every row says No. See
 | 1776 | op8.slfo_ratio2 | Operator 8 | 0 | 127 | 127 | yes | 0 to 127 (127 is 128) | none | No | As opN.slfo_ratio1, destination 2 |
 | 1777 | op8.slfo_ratio3 | Operator 8 | 0 | 127 | 127 | yes | 0 to 127 (127 is 128) | none | No | As opN.slfo_ratio1, destination 3 |
 | 10000 | output_bus | Output | 0 | 8 | 0 | yes | 0 main, 1 to 8 bus n | none | No | the output bus the sound plays on: 0 main, n the stereo output port n; text `Main` or `Bus n` |
+| 10001 | model | Model | 0 | 0 | 0 | yes | 0 `Neutral`, 1..N-1 installed models sorted by id (max is dynamic, N-1) | none | No | selects the active instrument model (`docs/models.md`); saved by stable model id in states; sounding notes latch the model they started with |

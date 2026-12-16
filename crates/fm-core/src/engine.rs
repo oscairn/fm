@@ -10,6 +10,7 @@ use crate::boxes::{self, SOURCES};
 use crate::filter::{Laws, Voices, VOICES0};
 use crate::forms::Wave;
 use crate::laws::{self, DOUBLINGS_PER_DB as DPD};
+use crate::model::Model;
 use crate::params::{index_of, op_index, slfo_box_index, Common, Op, Part, OPS};
 use crate::plan::{Feedback, Plan};
 use crate::routing::routing;
@@ -23,6 +24,8 @@ pub const STEP: usize = 16;
 pub const BLOCK: usize = 128;
 /// Sounds an instance plays.
 pub const SOUNDS: usize = 8;
+/// Latched sound snapshots kept for voices that started before a model change.
+const LATCHED: usize = 8;
 /// Voices an instance keeps sounding at most (the ceiling of all its sounds together).
 pub const VOICES: usize = 128;
 /// Lanes: the ceiling's, and a partly filled lane per sound, so a note under the ceiling always
@@ -429,7 +432,13 @@ const SLFO0: Slfo = Slfo {
 };
 
 impl Prepared {
+    /// Prepares `s` with the built-in `Neutral` model.
     pub fn new(s: &Sound) -> Prepared {
+        Prepared::new_with_model(s, &Model::neutral())
+    }
+
+    /// Prepares `s` with `model`.
+    pub fn new_with_model(s: &Sound, model: &Model) -> Prepared {
         let r = routing(s.get(Common::Algorithm as usize));
         let feedback = i32::from(s.get(Common::Feedback as usize));
         let o = |op: usize, k: Op, i: usize| i32::from(s.get(op_index(op, k, i)));
@@ -533,7 +542,7 @@ impl Prepared {
             feedback: feedback.clamp(0, 7) as u8,
             forms: [(0, 0, 0); OPS],
             slfo_fbk: [0.0; 8],
-            filter: Laws::new(s, &dests),
+            filter: Laws::new_with_model(s, &dests, model),
             levels: [(0, 0); OPS],
             boxed: false,
             env_box: false,
@@ -544,7 +553,7 @@ impl Prepared {
             delay_ms: laws::key_on_delay_ms(i32::from(s.get(Common::KeyOnDelay as usize))) as f32,
         };
         let carrier_gain_db =
-            laws::CARRIER_FULL_DBFS + laws::routing_gain_db(i32::from(s.get(Common::Algorithm as usize)));
+            model.carrier_full_dbfs + laws::routing_gain_db(i32::from(s.get(Common::Algorithm as usize)));
         let c = |k: Common| i32::from(s.get(k as usize));
         let part = |k: Part| i32::from(s.get(k as usize));
         let attack_scale = laws::aeg_attack_scale(part(Part::AttackOffset));
@@ -584,9 +593,12 @@ impl Prepared {
             }
             // a modulator's full deviation is 2 cycles (4 pi radians) at 0 dB
             let (db, base) = if carrier {
-                (laws::carrier_level_db(level), carrier_gain_db * DPD)
+                (
+                    laws::carrier_level_db_with(level, &model.carrier_level_db),
+                    carrier_gain_db * DPD,
+                )
             } else {
-                (laws::modulator_level_db(level), 1.0)
+                (laws::modulator_level_db_with(level, &model.modulator_level_db), 1.0)
             };
             let db = db + texture_db;
             let scaling = [0, 1, 2, 3, 4].map(|i| o(op, Op::Scaling, i) as u8);
@@ -610,7 +622,7 @@ impl Prepared {
                 (if carrier {
                     laws::carrier_eg_db(l)
                 } else {
-                    laws::modulator_eg_db(l)
+                    laws::modulator_eg_db_with(l, &model.modulator_level_db)
                 }) * DPD
             });
             if db > laws::SILENT_DB && eg.iter().any(|&e| e > laws::SILENT_DB * DPD) {
@@ -618,7 +630,8 @@ impl Prepared {
             }
             // the attack offset scales attack times within times 0-99's (raising them on carriers only)
             let attack = laws::attack_ms_per_db(times[0]) * if carrier { attack_scale } else { attack_scale.min(1.0) };
-            let attack = attack.max(laws::attack_ms_per_db(0)).min(laws::attack_ms_per_db(99));
+            let attack =
+                attack.max(laws::attack_ms_per_db(0)).min(laws::attack_ms_per_db(99)) * model.attack_time_scale;
             if let (Some(f), Some(e), Some(ms), Some(rs), Some(v)) = (
                 p.full.get_mut(op),
                 p.eg.get_mut(op),
@@ -630,9 +643,9 @@ impl Prepared {
                 *e = eg.map(|x| x as f32);
                 *ms = [
                     attack,
-                    laws::eg_ms_per_db(times[1]),
-                    laws::eg_ms_per_db(times[2]),
-                    laws::eg_ms_per_db(times[3]),
+                    laws::eg_ms_per_db(times[1]) * model.decay_time_scale,
+                    laws::eg_ms_per_db(times[2]) * model.decay_time_scale,
+                    laws::eg_ms_per_db(times[3]) * model.release_time_scale,
                 ]
                 .map(|x| x as f32);
                 *rs = times.map(|t| laws::rate_step(t) as u8);
@@ -725,9 +738,15 @@ impl Prepared {
         // routing's output level
         let fb_carrier = has(u32::from(r.carriers), usize::from(r.fb_from));
         let fbk = |feedback: i32| {
+            let cf = model
+                .carrier_feedback
+                .get(feedback.clamp(0, 7) as usize)
+                .copied()
+                .unwrap_or(1.0);
             (laws::feedback_amount(feedback)
+                * model.feedback_scale
                 * if fb_carrier {
-                    laws::carrier_feedback_scale(feedback) * 2.0 / laws::db_to_gain(carrier_gain_db)
+                    cf * 2.0 / laws::db_to_gain(carrier_gain_db)
                 } else {
                     1.0
                 }) as f32
@@ -852,6 +871,8 @@ struct Lane {
     bend: f32,
     jump: bool,
     sound: u8,
+    /// Latched snapshot index + 1 for voices started before a model switch (0: current sound).
+    latched: u8,
     /// Slots in use; keys down; released keys the pedal holds; voices being shed; those fading as
     /// a retrigger (13.3 ms, the square of the share left); those whose note lives on without
     /// them (a mono key still down: its end is not theirs to report).
@@ -931,6 +952,7 @@ const LANE0: Lane = Lane {
     count: [[0; W]; OPS],
     watch: 0,
     sound: 0,
+    latched: 0,
     used: 0,
     held: 0,
     sustained: 0,
@@ -1040,9 +1062,10 @@ fn get<T: Copy + Default>(a: &[[T; W]; OPS], op: usize, s: usize) -> T {
 
 impl Lane {
     /// Enters segment `seg` of operator `op`'s envelope in slot `s` (at `rate` Hz).
-    fn enter(&mut self, p: &Prepared, op: usize, s: usize, seg: u8, rate: f64) {
+    fn enter(&mut self, p: &Prepared, op: usize, s: usize, seg: u8, rate: f64, env: (f32, f32)) {
+        let (attack_over, attack_start) = env;
         let top = get(&self.top, op, s);
-        let full = top - (laws::ATTACK_OVER_DB * DPD) as f32;
+        let full = top - attack_over;
         let k = usize::from(seg.saturating_sub(1)).min(3);
         let (mut tgt, mut fall) = (get(&self.lvl, op, s), 0.0);
         if (ATTACK..=RELEASE).contains(&seg) {
@@ -1056,7 +1079,7 @@ impl Lane {
             fall = (STEP as f64 * 1000.0 / (ms * scale * rate) * DPD) as f32;
         }
         if seg == ATTACK {
-            let start = get(&self.lvl, op, s).max(full - (laws::ATTACK_START_DB * DPD) as f32);
+            let start = get(&self.lvl, op, s).max(full - attack_start);
             put(&mut self.lvl, op, s, start);
         }
         // a rise approaches `top` exponentially: the deficit shrinks by e^-rate a step
@@ -1218,11 +1241,11 @@ impl Lane {
         self.vol_on = want != 1.0 || self.vol.iter().any(|&v| v != 1.0);
     }
 
-    fn release(&mut self, p: &Prepared, s: usize, rate: f64) {
+    fn release(&mut self, p: &Prepared, s: usize, rate: f64, env: (f32, f32)) {
         self.held &= !bit(s);
         self.sustained &= !bit(s);
         for op in (0..OPS).filter(|&op| has(u32::from(p.plan.live), op)) {
-            self.enter(p, op, s, RELEASE, rate);
+            self.enter(p, op, s, RELEASE, rate, env);
         }
         self.post.release(&p.filter, s, rate);
         if p.peg_on {
@@ -1545,6 +1568,10 @@ pub struct Engine {
     /// A shed fade's and a retrigger fade's share a 16-frame step.
     shed_step: f32,
     retrig_step: f32,
+    /// Active model's envelope attack constants (log2), cached beside `shed_step` so `render_sound`
+    /// never touches the cold `model` field after `budget`.
+    attack_over: f32,
+    attack_start: f32,
     /// The operators' outputs in a step, at each width (each is written before it is read, so
     /// they are never cleared).
     y1: [[[f32; 1]; STEP]; OPS],
@@ -1560,6 +1587,12 @@ pub struct Engine {
     delayed: [(u8, Held, u32); DELAYED],
     delayed_n: usize,
     budget: Budget,
+    /// Active instrument model, applied whenever sounds are prepared (cold: after `budget`).
+    model: Model,
+    /// Latched `Prepared` snapshots for lanes whose voices started under an earlier model (cold).
+    latched: [Prepared; LATCHED],
+    /// Latched `(attack_over, attack_start)` pairs (log2) for each latched snapshot (cold).
+    latched_env: [(f32, f32); LATCHED],
 }
 
 /// What only the voice budget reads, which rendering never touches (one field of the engine, so
@@ -1655,6 +1688,8 @@ impl Engine {
             rate,
             shed_step: (1.0 / steps) as f32,
             retrig_step: (STEP as f64 * 1000.0 / (RETRIGGER_MS * rate)) as f32,
+            attack_over: (laws::ATTACK_OVER_DB * DPD) as f32,
+            attack_start: (laws::ATTACK_START_DB * DPD) as f32,
             y1: [[[0.0; 1]; STEP]; OPS],
             y4: [[[0.0; W]; STEP]; OPS],
             alt: 0,
@@ -1663,6 +1698,72 @@ impl Engine {
             delayed: [(0, Held::default(), 0); DELAYED],
             delayed_n: 0,
             budget: BUDGET0,
+            model: Model::neutral(),
+            latched: [p; LATCHED],
+            latched_env: [(
+                (laws::ATTACK_OVER_DB * DPD) as f32,
+                (laws::ATTACK_START_DB * DPD) as f32,
+            ); LATCHED],
+        }
+    }
+
+    fn model_env(&self) -> (f32, f32) {
+        (self.attack_over, self.attack_start)
+    }
+
+    /// The active instrument model.
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    /// Switches the active instrument model for subsequent notes, latching every currently
+    /// sounding lane onto the prepared sound it started with so sounding notes keep their model.
+    pub fn set_model(&mut self, model: Model) {
+        if self.model == model {
+            return;
+        }
+        // Latch any live lane still referencing `self.sounds[s]` before re-preparing `self.sounds`.
+        for s in 0..SOUNDS {
+            let s8 = s as u8;
+            let needs_latch = self
+                .lanes
+                .iter()
+                .any(|l| l.used != 0 && l.sound == s8 && l.latched == 0);
+            if !needs_latch {
+                continue;
+            }
+            // Find a free latched slot (not referenced by any live lane); fall back to slot 0.
+            let slot = (0..LATCHED)
+                .find(|&k| {
+                    let tag = (k + 1) as u8;
+                    !self.lanes.iter().any(|l| l.used != 0 && l.latched == tag)
+                })
+                .unwrap_or(0);
+            if let (Some(dst), Some(src)) = (self.latched.get_mut(slot), self.sounds.get(s)) {
+                *dst = *src;
+                if let Some(env_dst) = self.latched_env.get_mut(slot) {
+                    *env_dst = (
+                        (self.model.attack_over_db * DPD) as f32,
+                        (self.model.attack_start_db * DPD) as f32,
+                    );
+                }
+                let tag = (slot + 1) as u8;
+                for l in self.lanes.iter_mut() {
+                    if l.used != 0 && l.sound == s8 && l.latched == 0 {
+                        l.latched = tag;
+                    }
+                }
+            }
+        }
+        self.model = model;
+        self.attack_over = (self.model.attack_over_db * DPD) as f32;
+        self.attack_start = (self.model.attack_start_db * DPD) as f32;
+        for s in 0..SOUNDS {
+            if let Some(d) = self.sounds.get_mut(s) {
+                let sound_raw = d.sound;
+                *d = Prepared::new_with_model(&sound_raw, &self.model);
+            }
+            self.refresh(s);
         }
     }
 
@@ -1760,7 +1861,7 @@ impl Engine {
         let busy = self.busy(sound);
         let (c, b) = (self.ctl.get(sound).copied(), self.bend.get(sound).copied());
         if let Some(d) = self.sounds.get_mut(sound) {
-            let mut n = Prepared::new(&d.sound);
+            let mut n = Prepared::new_with_model(&d.sound, &self.model);
             // what the kernels play compared as the boxes now move it
             if let (true, Some(c), Some(b)) = (n.kern_box, c, b) {
                 let t = boxes::steps(&n.sound, &sources(&n, &c, b));
@@ -1783,7 +1884,7 @@ impl Engine {
         for s in 0..SOUNDS {
             if has(u32::from(self.staged | self.pending), s) {
                 if let Some(d) = self.sounds.get_mut(s) {
-                    *d = Prepared::new(&d.sound);
+                    *d = Prepared::new_with_model(&d.sound, &self.model);
                 }
             }
         }
@@ -2157,11 +2258,11 @@ impl Engine {
                 return refuse(end);
             }
         }
-        // a slot in a lane of this sound, else an empty lane
+        // a slot in a lane of this sound (on the current model), else an empty lane
         let found = self
             .lanes
             .iter()
-            .position(|l| l.used != 0 && l.used != 0xf && l.sound == s8)
+            .position(|l| l.used != 0 && l.used != 0xf && l.sound == s8 && l.latched == 0)
             .or_else(|| self.lanes.iter().position(|l| l.used == 0));
         let Some(lane) = found.and_then(|i| self.lanes.get_mut(i)) else {
             return refuse(end);
@@ -2169,6 +2270,7 @@ impl Engine {
         self.live |= found.map_or(0, bit64);
         if lane.used == 0 {
             lane.sound = s8;
+            lane.latched = 0;
         }
         let s = (!lane.used).trailing_zeros() as usize;
         self.age = self.age.wrapping_add(1);
@@ -2229,6 +2331,11 @@ impl Engine {
         if let Some(l) = self.last.get_mut(sound) {
             *l = Some(id);
         }
+        let (attack_over, attack_start) = (
+            (self.model.attack_over_db * DPD) as f32,
+            (self.model.attack_start_db * DPD) as f32,
+        );
+        let velocity_scale = self.model.velocity_scale as f32;
         for op in 0..OPS {
             put(&mut lane.gain, op, s, 0.0);
             if !has(u32::from(p.plan.live), op) {
@@ -2240,19 +2347,26 @@ impl Engine {
                 put(&mut lane.ph, op, s, 0);
             }
             // level for this velocity
-            let mut full =
-                p.full.get(op).copied().unwrap_or(FLOOR) + (laws::velocity_db(at(&p.level_velocity), v) * DPD) as f32;
+            let mut full = p.full.get(op).copied().unwrap_or(FLOOR)
+                + (laws::velocity_db(at(&p.level_velocity), v) * DPD) as f32 * velocity_scale;
             if let (true, Some(sc)) = (has(u32::from(p.scaling_on), op), p.scaling.get(op)) {
                 let x = sc.map(i32::from);
                 let db = laws::level_scaling_db(key, x[0], (x[1], x[3]), (x[2], x[4]));
                 full += ((db * DPD) as f32).min(p.cap.get(op).copied().unwrap_or(0.0));
             }
-            put(&mut lane.top, op, s, full + (laws::ATTACK_OVER_DB * DPD) as f32);
+            put(&mut lane.top, op, s, full + attack_over);
             let start = (full + p.eg.get(op).map_or(FLOOR, |e| e[3])).max(FLOOR);
             put(&mut lane.lvl, op, s, start);
             let hold = f64::from(p.hold_ms.get(op).copied().unwrap_or(0.0)) * rate / 1000.0 / STEP as f64 + 0.5;
             put(&mut lane.count, op, s, (hold as u32).saturating_mul(STEP as u32));
-            lane.enter(&p, op, s, if hold as u32 > 0 { HOLD } else { ATTACK }, rate);
+            lane.enter(
+                &p,
+                op,
+                s,
+                if hold as u32 > 0 { HOLD } else { ATTACK },
+                rate,
+                (attack_over, attack_start),
+            );
         }
     }
 
@@ -2316,14 +2430,20 @@ impl Engine {
                 return self.start(sound, h, true, end);
             }
         }
+        let env0 = self.model_env();
+        let latched = &self.latched;
+        let latched_env = &self.latched_env;
         for lane in self.lanes.iter_mut().filter(|l| l.sound == s8 && l.held != 0) {
+            let k = lane.latched.checked_sub(1).map(usize::from);
+            let lp = k.and_then(|k| latched.get(k)).unwrap_or(&p);
+            let env = k.and_then(|k| latched_env.get(k).copied()).unwrap_or(env0);
             for s in 0..W {
                 if has(u32::from(lane.held), s) && lane.id.get(s) == Some(&id) {
                     if pedal || has(u32::from(lane.latch), s) {
                         lane.held &= !bit(s);
                         lane.sustained |= bit(s);
                     } else {
-                        lane.release(&p, s, self.rate);
+                        lane.release(lp, s, self.rate, env);
                     }
                 }
             }
@@ -2357,10 +2477,16 @@ impl Engine {
         let Some(p) = self.sounds.get(sound).copied() else {
             return;
         };
+        let env0 = self.model_env();
+        let latched = &self.latched;
+        let latched_env = &self.latched_env;
         for lane in self.lanes.iter_mut().filter(|l| usize::from(l.sound) == sound) {
+            let k = lane.latched.checked_sub(1).map(usize::from);
+            let lp = k.and_then(|k| latched.get(k)).unwrap_or(&p);
+            let env = k.and_then(|k| latched_env.get(k).copied()).unwrap_or(env0);
             let m = which(lane);
             for s in (0..W).filter(|&s| has(u32::from(m), s)) {
-                lane.release(&p, s, self.rate);
+                lane.release(lp, s, self.rate, env);
             }
         }
     }
@@ -2569,7 +2695,7 @@ impl Engine {
                 st,
             );
         }
-        let n = Prepared::new(&s);
+        let n = Prepared::new_with_model(&s, &self.model);
         let Some(d) = self.sounds.get_mut(sound) else {
             return;
         };
@@ -2600,17 +2726,18 @@ impl Engine {
         }
         (d.ms, d.rate_step) = (n.ms, n.rate_step);
         let p = *d;
+        let env0 = self.model_env();
         for l in self
             .lanes
             .iter_mut()
-            .filter(|l| usize::from(l.sound) == sound && l.used != 0)
+            .filter(|l| usize::from(l.sound) == sound && l.used != 0 && l.latched == 0)
         {
             let used = u32::from(l.used);
             for s in (0..W).filter(|&s| has(used, s)) {
                 for op in 0..OPS {
                     let seg = get(&l.seg, op, s);
                     if (ATTACK..=RELEASE).contains(&seg) {
-                        l.enter(&p, op, s, seg, rate);
+                        l.enter(&p, op, s, seg, rate, env0);
                     }
                 }
             }
@@ -2912,7 +3039,7 @@ impl Engine {
                 continue;
             }
             if let Some(d) = self.sounds.get_mut(sound) {
-                *d = Prepared::new(&d.sound);
+                *d = Prepared::new_with_model(&d.sound, &self.model);
             }
             self.pending &= !bit(sound);
             self.refresh(sound);
@@ -3018,7 +3145,8 @@ impl Engine {
         // what the controllers do (a sound they leave alone skips it)
         let m = self.mods.get(usize::from(sound)).filter(|m| m.on);
         let lfo_speed = m.map_or(p.lfo_speed.1, |m| m.lfo_speed);
-        let c = Ctx {
+        let env0 = (self.attack_over, self.attack_start);
+        let c_base = Ctx {
             rate: self.rate,
             shed_step: self.shed_step,
             retrig_step: self.retrig_step,
@@ -3037,6 +3165,8 @@ impl Engine {
             lfo_speed,
             lfo_depths: m.map_or(p.lfo_depths, |m| m.lfo_depths),
             op_pitch: p.op_pitch_box.then(|| m.map_or(NO_PITCH, |m| &m.op_pitch)),
+            attack_over: env0.0,
+            attack_start: env0.1,
         };
         let clock = self.clock;
         // the sound LFO at each step's end, once for all the sound's lanes
@@ -3047,9 +3177,20 @@ impl Engine {
         // only the lanes in use: a filter over every lane, the bit tested first, still touched about
         // 40 lines more a block (measured); clearing bits in this loop changed the operator kernel's code
         // (32 voices of a sound 1.1 % dearer), so the emptied lanes leave at the block's end
+        let latched = &self.latched;
+        let latched_env = &self.latched_env;
         for i in bits(self.live) {
             let Some(lane) = self.lanes.get_mut(i).filter(|l| l.used != 0 && l.sound == sound) else {
                 continue;
+            };
+            let (lp, c) = if lane.latched == 0 {
+                (p, c_base)
+            } else {
+                let k = usize::from(lane.latched - 1);
+                let (ao, as_) = latched_env.get(k).copied().unwrap_or(env0);
+                let mut c = c_base;
+                (c.attack_over, c.attack_start) = (ao, as_);
+                (latched.get(k).unwrap_or(p), c)
             };
             if panned && !*pan_on {
                 (*left, *right, *pan_on) = ([0.0; BLOCK], [0.0; BLOCK], true);
@@ -3073,10 +3214,16 @@ impl Engine {
                 lane.compact();
                 // the lane's width follows its voices (kept in its first slots)
                 match lane.used {
-                    0 => break,
-                    1 => step::<1, scalar::F<1>>(lane, p, &c, t, end, o, y1, v, m),
-                    _ => step::<W, V>(lane, p, &c, t, end, o, y4, v, m),
+                    0 => {
+                        lane.latched = 0;
+                        break;
+                    }
+                    1 => step::<1, scalar::F<1>>(lane, lp, &c, t, end, o, y1, v, m),
+                    _ => step::<W, V>(lane, lp, &c, t, end, o, y4, v, m),
                 }
+            }
+            if lane.used == 0 {
+                lane.latched = 0;
             }
         }
     }
@@ -3086,6 +3233,7 @@ impl Engine {
 /// milliseconds a frame, the bend of the lane's sound (octaves), the highest increment a
 /// fixed-mode operator plays, the glide clock's period (frames, 2^-16 a unit), and the voice
 /// LFO's increment a frame and its delay's hold (frames).
+#[derive(Clone, Copy)]
 struct Ctx<'a> {
     rate: f64,
     shed_step: f32,
@@ -3101,6 +3249,8 @@ struct Ctx<'a> {
     lfo_speed: i16,
     lfo_depths: (f32, f32),
     op_pitch: Option<&'a [f32; OPS]>,
+    attack_over: f32,
+    attack_start: f32,
 }
 
 const NO_PITCH: &[f32; OPS] = &[0.0; OPS];
@@ -3780,11 +3930,13 @@ fn envelopes<const L: usize, V: F4<L>>(
                 let left = get(&lane.count, op, s).saturating_sub(n as u32);
                 put(&mut lane.count, op, s, left);
                 if left == 0 {
-                    lane.enter(p, op, s, ATTACK, c.rate);
+                    lane.enter(p, op, s, ATTACK, c.rate, (c.attack_over, c.attack_start));
                 }
             }
-            ATTACK | DECAY1 if reached => lane.enter(p, op, s, seg.saturating_add(1), c.rate),
-            RELEASE if reached => lane.enter(p, op, s, DONE, c.rate),
+            ATTACK | DECAY1 if reached => {
+                lane.enter(p, op, s, seg.saturating_add(1), c.rate, (c.attack_over, c.attack_start))
+            }
+            RELEASE if reached => lane.enter(p, op, s, DONE, c.rate, (c.attack_over, c.attack_start)),
             _ => {}
         }
     }
