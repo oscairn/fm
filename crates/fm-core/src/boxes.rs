@@ -199,7 +199,8 @@ impl Dest {
             Dest::OpForm => 6,
             Dest::OpLevelSens => 96,
             Dest::OpFormant => 99,
-            Dest::OpAttack | Dest::OpDecay1 | Dest::OpDecay2 | Dest::OpRelease | Dest::OpPegDecay => 96,
+            Dest::OpAttack | Dest::OpDecay1 | Dest::OpDecay2 | Dest::OpRelease => 96,
+            Dest::OpPegDecay => 98,
             Dest::OpPegAttack => 99,
             Dest::PegAttack | Dest::PegRelease => 100,
             Dest::FegAttack | Dest::FegDecay | Dest::FegRelease => 128,
@@ -733,7 +734,7 @@ mod tests {
     /// an output either way (the wheel's 64 does not at ratio -64, 65 does; -16 at the top does
     /// not); pan (88) 128 positions, the filter envelope's depth (98) 64, the portamento time (52)
     /// 128, the sound LFO's speed (56) 64 and depths (57-59) 128, an operator's pitch envelope decay
-    /// time (117) 96; the resonance 99 (49 at half a box); the release time 48 at half a box.
+    /// time (117) 98 (96 until the second measurement of round 6: landings at 50 and 38 from 99); the resonance 99 (49 at half a box); the release time 48 at half a box.
     #[test]
     fn round_three_boxes_measured() {
         let t = |d: i16, r: i16, v: u8| one(d, r, v, "");
@@ -767,6 +768,12 @@ mod tests {
         );
         assert_eq!([t(58, 16, 127).slfo_depth[1], t(59, 16, 127).slfo_depth[2]], [32, 32]);
         assert_eq!([t(117, 16, 64), t(117, 16, 127)].map(|x| x.op_peg_decay[0]), [12, 24]);
+        // round six, 2026-12-15: from 99 at ratio -32 (wheel 127) the decay plays as 50, at -40 as 38
+        // (the references' times), from 0 at +32 as 48 or 49 (a pair of equal times)
+        assert_eq!(
+            [t(117, -32, 127), t(117, -64, 64), t(117, -40, 127), t(117, 32, 127)].map(|x| x.op_peg_decay[0]),
+            [-49, -49, -61, 49]
+        );
         assert_eq!(
             [t(109, 16, 64), t(109, 16, 127), t(109, 64, 64)].map(|x| x.op_form[0][2]),
             [12, 24, 49]
