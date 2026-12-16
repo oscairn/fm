@@ -83,8 +83,6 @@ pub fn status(p: &Param) -> &'static str {
     let starts = |prefixes: &[&str]| prefixes.iter().any(|x| n.starts_with(x));
     if (op && played_op.contains(&n)) || (!op && played_part.contains(&n)) {
         PLAYED
-    } else if n == "slfo_random_speed" {
-        "M7 (unmeasured)"
     } else if starts(&["slfo_"]) {
         // M4: the sound LFO, its tempo sync, its destinations (those not played:
         // `slfo_destination`), boxes and ratios

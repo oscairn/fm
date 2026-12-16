@@ -39,7 +39,7 @@ attack and release times and the operators' pitch envelope attack), evaluated wh
 step (docs/design.md, 3.9). A box on any other destination, from a source the host does not send,
 or on a curve not measured (played as linear) is reported by `fmbench coverage` beside the
 parameters, by its `boxN_dst`. Not played yet: the level controller sensitivity, the key
-controller sets, micro tuning, the sound LFO's random speed (measured, its law not resolved).
+controller sets, micro tuning.
 
 | Parameter | Ids | Status | Range (default) | Law and accuracy |
 |---|---|---|---|---|
@@ -167,7 +167,7 @@ controller sets, micro tuning, the sound LFO's random speed (measured, its law n
 | `slfo_step14` | 245 | played | -64 to 63 (0) | as slfo_user_cycle |
 | `slfo_step15` | 246 | played | -64 to 63 (0) | as slfo_user_cycle |
 | `slfo_step16` | 247 | played | -64 to 63 (0) | as slfo_user_cycle |
-| `slfo_random_speed` | 248 | M7 (unmeasured) | 0 to 127 (0) | not played. Measured on this part type, not resolved into a law: each cycle runs at a new random rate (a cycle's slope and length agree), the slowest about (1 - depth / 128) of the rate (depths 48-127 at speed 56), the fastest about 1.5 times it from depth 48 up at speed 56 but 1.84 at speed 40, the rates denser below the stored one than above |
+| `slfo_random_speed` | 248 | played | 0 to 127 (0) | each cycle runs at 1 + depth / 128 x a uniform value in [-1, 1) times the stored rate, drawn again at every cycle (and at a key-on with reset), without tempo sync only (not measured with it); measured 2026-12-15 on this part type: uniform over that span at depth 127 (speeds 32 and 48: Kolmogorov distance 0.15 and 0.07 of 54 and 65 cycles, the 5 % limits 0.19 and 0.17) and at 64 (speeds 40 and 48: 0.16 and 0.11 of 89 and 175 cycles, just over the limits 0.14 and 0.10, the means 0.97 and 0.98), rates above about 8 Hz not readable on the recorder (round 5's ceiling of 1.5 times the rate at speed 56 is that); at speed 24 the 45 cycles read wider (up to 2.5 times); the engine (test) |
 | `amp_eg_attack_offset` | 249 | played | -64 to 63 (0) | every operator's attack time times 2^(offset / 4), held within attack times 0-99's, a positive offset on carriers only; existing profile: within one time value from -12 to +26, faster below -12, sooner at +28 and +30 (up to 5.6 dB); the engine plays the law (test) |
 | `amp_eg_decay_offset` | 250 | played | -64 to 63 (0) | 1.5 time values a step (rounded) added to every operator's decay 1 and decay 2 times; existing profile: 18 of 18 offsets within 0.3 dB (with release); the engine plays the law (test) |
 | `amp_eg_sustain_offset` | 251 | played | -64 to 63 (0) | decay 2 level steps from a measured table at even offsets -22 to +32 (odd ones halfway, 1.5 a step beyond, unmeasured); existing profile: 1.2-2.3 dB off; the engine plays the law (test) |

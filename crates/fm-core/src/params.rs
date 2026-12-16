@@ -437,6 +437,7 @@ pub enum Part {
     SlfoUserCycle = COMMON.len() as isize + FILTER.len() as isize + 30,
     SlfoUserSlope = COMMON.len() as isize + FILTER.len() as isize + 31,
     SlfoStep = COMMON.len() as isize + FILTER.len() as isize + 32, // 16 steps from here
+    SlfoRandom = COMMON.len() as isize + FILTER.len() as isize + 48,
     AttackOffset = COMMON.len() as isize + FILTER.len() as isize + 49,
     DecayOffset = COMMON.len() as isize + FILTER.len() as isize + 50,
     SustainOffset = COMMON.len() as isize + FILTER.len() as isize + 51,
@@ -574,6 +575,7 @@ mod tests {
             (Part::SlfoUserCycle, "slfo_user_cycle"),
             (Part::SlfoUserSlope, "slfo_user_slope"),
             (Part::SlfoStep, "slfo_step1"),
+            (Part::SlfoRandom, "slfo_random_speed"),
         ] {
             assert_eq!(PARAMS[k as usize].name, name);
         }

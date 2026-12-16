@@ -531,7 +531,7 @@ size), and the engine is aligned to the way as a whole with its fields in writte
 budget's state, which rendering never touches, last. The curve table's and the budget's padding
 are gone. Builds with 100 bytes or a page of read-only data added, or 100 bytes or a page of
 budget state, read the same misses at every case of the gate (the shared hosted case moved from
-39.7 to 44.9 with the read-only data alone before). The shared hosted case reads 46.5 first-level
+39.7 to 44.9 with the read-only data alone before). The shared hosted case read 46.5 first-level
 misses a voice-block against 40.3 before, a fixed layout (the harness's own buffers and the plugin
 instance stay where the allocator puts them; they did not move in these builds).
 
