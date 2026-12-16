@@ -884,11 +884,13 @@ struct Pitch {
     op_attack: u32,
     op_decay: u32,
     /// The common pitch envelope: level (octaves), segment (`ATTACK` to `RELEASE`, `HOLD` once at
-    /// decay 2's level, `DONE`), the note's factors on its levels and on its rates.
+    /// decay 2's level, `DONE`), the note's factors on its levels and on its rates, and the rate
+    /// the attack takes (read at the note-on) or the release takes (read at the note-off).
     c: [f32; W],
     c_seg: [u8; W],
     c_scale: [f32; W],
     c_rate: [f32; W],
+    c_fix: [f32; W],
     /// Portamento: octaves still to glide (from where the glide started, less the note's own
     /// pitch), and the step a tick of the glide clock moves it.
     glide: [f32; W],
@@ -932,6 +934,7 @@ const LANE0: Lane = Lane {
         c_seg: [DONE; W],
         c_scale: [0.0; W],
         c_rate: [0.0; W],
+        c_fix: [0.0; W],
         glide: [0.0; W],
         glide_step: [0.0; W],
     },
@@ -1153,6 +1156,7 @@ impl Lane {
             &mut pt.c,
             &mut pt.c_scale,
             &mut pt.c_rate,
+            &mut pt.c_fix,
             &mut pt.glide,
             &mut pt.glide_step,
         ] {
@@ -1204,8 +1208,13 @@ impl Lane {
         }
         self.post.release(&p.filter, s, rate);
         if p.peg_on {
-            if let Some(c) = self.pt.c_seg.get_mut(s) {
+            if let (Some(c), Some(f), Some(&rt)) = (
+                self.pt.c_seg.get_mut(s),
+                self.pt.c_fix.get_mut(s),
+                self.pt.c_rate.get(s),
+            ) {
                 *c = RELEASE;
+                *f = p.peg_rate[3] * rt;
             }
             self.moving |= bit(s);
         }
@@ -1271,6 +1280,9 @@ impl Lane {
             ) {
                 *sc = vs as f32;
                 *rt = (vs * ks) as f32;
+                if let Some(f) = pt.c_fix.get_mut(s) {
+                    *f = p.peg_rate[0] * *rt;
+                }
                 (*c, *seg) = if p.peg_on {
                     (p.peg[0] * *sc, ATTACK)
                 } else {
@@ -3540,21 +3552,29 @@ fn pitch<const L: usize, V: F4<L>>(
         put(&mut pt.op, op, s, l);
     }
     let mut moving = 0;
-    for (s, (l, (seg, (&sc, &rt)))) in (0..L).zip(
-        pt.c.iter_mut()
-            .zip(pt.c_seg.iter_mut().zip(pt.c_scale.iter().zip(pt.c_rate.iter()))),
+    for (s, (l, (seg, (&sc, (&rt, &fix))))) in (0..L).zip(
+        pt.c.iter_mut().zip(
+            pt.c_seg
+                .iter_mut()
+                .zip(pt.c_scale.iter().zip(pt.c_rate.iter().zip(pt.c_fix.iter()))),
+        ),
     ) {
         let mut left = ms;
         while moves(*seg) && left > 0.0 {
             // the segment's level and rate, and the one after it
-            let (i, next) = match *seg {
+            let (i, next): (usize, u8) = match *seg {
                 ATTACK => (1, DECAY1),
                 DECAY1 => (2, DECAY2),
                 DECAY2 => (3, HOLD),
                 _ => (4, DONE),
             };
-            let (t, r) = (at(&p.peg, i) * sc, at(&p.peg_rate, i.wrapping_sub(1)) * rt);
-            if go(l, t, r, &mut left) {
+            // the attack's and the release's rates were read at the note-on and the note-off
+            let r = if matches!(*seg, ATTACK | RELEASE) {
+                fix
+            } else {
+                at(&p.peg_rate, i.wrapping_sub(1)) * rt
+            };
+            if go(l, at(&p.peg, i) * sc, r, &mut left) {
                 *seg = next;
             }
         }
@@ -6584,6 +6604,41 @@ mod tests {
             .all(|(a, b)| a.to_bits() == b.to_bits()));
         assert!((blk(&moved, 110) - blk(&moved, 109)).abs() < 3.0, "no jump");
         assert!(blk(&moved, 150) > blk(&still, 150) + 10.0, "the release goes on slower");
+    }
+
+    /// The common pitch envelope's attack time is read at the note-on and its release time at the
+    /// note-off (measured on the reference): a box on either moved while that segment is under way
+    /// changes nothing of it, and one moved before the note-off sets the release.
+    #[test]
+    fn common_pitch_envelope_reads_attack_and_release_once() {
+        let peg = "pitch_eg_level_initial=-50 pitch_eg_level_release=40 pitch_eg_time_attack=40 \
+                   pitch_eg_time_release=40 pitch_eg_depth=1";
+        let p = |dst: u8| {
+            sound(&format!(
+                "algorithm=1 {peg} box1_dst={dst} box1_ratio=64\nop1.level=99\nop8.level=0"
+            ))
+        };
+        let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+        // the attack (many blocks at time 40): moved at block 8, and a note started with the wheel up
+        let (a, still) = (p(93), wheel_play(&p(93), 0, &[], 400, 120));
+        assert!(
+            same(&still, &wheel_play(&a, 0, &[(8, 127)], 400, 120)),
+            "attack moved mid-segment"
+        );
+        assert!(
+            !same(&still, &wheel_play(&a, 127, &[], 400, 120)),
+            "the box moves the attack at note-on"
+        );
+        // the release: moved after the note-off changes nothing, moved before it sets the release
+        let (r, still) = (p(94), wheel_play(&p(94), 0, &[], 60, 160));
+        assert!(
+            same(&still, &wheel_play(&r, 0, &[(80, 127)], 60, 160)),
+            "release moved mid-segment"
+        );
+        assert!(
+            !same(&still, &wheel_play(&r, 0, &[(40, 127)], 60, 160)),
+            "the release read at the note-off"
+        );
     }
 
     /// The same bits on every target and back end (checked on every CI target), sines and forms.
