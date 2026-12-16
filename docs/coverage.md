@@ -39,7 +39,7 @@ attack and release times and the operators' pitch envelope attack), evaluated wh
 step (docs/design.md, 3.9). A box on any other destination, from a source the host does not send,
 or on a curve not measured (played as linear) is reported by `fmbench coverage` beside the
 parameters, by its `boxN_dst`. Not played yet: the level controller sensitivity, the key
-controller sets, micro tuning.
+controller sets, the user and library micro tuning tables (scales 13 and up).
 
 | Parameter | Ids | Status | Range (default) | Law and accuracy |
 |---|---|---|---|---|
@@ -129,8 +129,8 @@ controller sets, micro tuning.
 | `bend_down` | 207 | played | -48 to 24 (-2) | the pitch at full bend down (-8192), as bend_up |
 | `detune` | 208 | played | -128 to 127 (0) | cents, not hertz (the same at every key): measured every eighth value, nothing within 2 of 0, straight between, ratio-mode operators; existing profile: 37 of 49 within 1 cent (inherited); the engine within 0.05 cent of the law on the grid (test) |
 | `note_shift` | 209 | played | -48 to 48 (0) | whole semitones before the pitch grid; the reference's range (+-48) |
-| `tuning_scale` | 210 | M7 (controllers, tuning) | 0 to 212 (0) |  |
-| `tuning_root` | 211 | M7 (controllers, tuning) | 0 to 11 (0) |  |
+| `tuning_scale` | 210 | played | 0 to 212 (0) | scales 1-5 (pure major, pure minor, Werckmeister, Kirnberger, Valloti and Young) a cent table a pitch class from the root with the A at 0, 6 +50 cents, 7 and 8 a key 50 and 25 cents about keys 72 and 64, 9 a root-free table, 10-12 quarter-flat classes with the A at 0 (the others rise when the A is flat); on the key after note shift, ratio-mode operators only (fixed-mode do not follow); measured on this part type: within 1 cent for 1-5 and 9 (tables from every root probed, the spread 0.9-2 cent), 0.3 for 6-8 and 10-12; 13 and up (user and library tables, empty in the probe) read 0 and play as equal temperament; the glide between keys does not follow it (not measured); the engine within 1.5 cent of the readings (test) |
+| `tuning_root` | 211 | played | 0 to 11 (0) | as tuning_scale: the tables turn with the root, the A stays |
 | `velocity_depth` | 212 | played | 0 to 127 (64) | v d / 64 + 2 (o - 64), at most 127; 0 or below plays no note (it ends at once); fractions go on to the level velocity law; existing profile: 40 combinations measured |
 | `velocity_offset` | 213 | played | 0 to 127 (64) | as velocity_depth |
 | `slfo_phase` | 214 | played | 0 to 5 (0) | the sound LFO, one a sound, evaluated every 16 frames (docs/design.md, 3.6): starts at 0, 90, 120, 180, 240 or 270 degrees; existing profile: the phases 4.8-8.0 cents (95th percentile at depth 8); the engine plays the law (test) |

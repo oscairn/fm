@@ -48,7 +48,7 @@ What exists:
 
 What does not exist yet: the controller box destinations without a measured law (the filter
 envelope's times, an operator's pitch envelope attack and a few others, reported by `fmbench
-coverage`; `docs/coverage.md`, `boxN_dst`), the key controller sets, the soft pedal and portamento switch (ignored), micro tuning, the output high-pass, the sound
+coverage`; `docs/coverage.md`, `boxN_dst`), the key controller sets, the soft pedal and portamento switch (ignored), the user and library micro tuning tables, the output high-pass, the sound
 LFO's tempo sync, packaging. See `docs/design.md`, section 7.
 
 ## Build and test

@@ -181,7 +181,7 @@ first slots), then by the order.
 The tuning expression and per-note bend; CC 65 (portamento switch); parameter modulation
 (`PARAM_MOD`) and modulatable box destinations; the controller boxes' destinations without a law
 (`docs/coverage.md`); the sound LFO's tempo sync; a tempo change within a block (the transport's
-tempo is read at the block's start); micro tuning; the output
+tempo is read at the block's start); the user and library micro tuning tables; the output
 high-pass; preset discovery and `prepare_preset`; the plugin's window; UI roles beyond the output bus,
 envelope views and the FM algorithm view; per-channel bend of notes left on a sound no longer
 selected (bend and pedal go to the channel's selected sound); packaging, signing.

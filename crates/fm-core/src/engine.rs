@@ -203,6 +203,7 @@ pub struct Prepared {
     steps: [i32; OPS],
     detune: [i8; OPS],
     note_shift: i8,
+    tuning: (u8, u8),
     velocity: (u8, u8),
     /// Pitch a note keeps: key follow and its centre, random pitch depth, the part's pitch
     /// velocity and detune (cents), each fixed-mode operator's key follow and velocity.
@@ -454,6 +455,10 @@ impl Prepared {
             steps: [0; OPS],
             detune: [0; OPS],
             note_shift: s.get(Part::NoteShift as usize) as i8,
+            tuning: (
+                s.get(Part::TuningScale as usize) as u8,
+                s.get(Part::TuningRoot as usize) as u8,
+            ),
             velocity: (
                 s.get(Part::VelocityDepth as usize) as u8,
                 s.get(Part::VelocityOffset as usize) as u8,
@@ -1244,6 +1249,7 @@ impl Lane {
         let ratio_cents = all
             + laws::pitch_key_follow_cents(i32::from(p.key_follow.0), key, i32::from(p.key_follow.1))
             + laws::random_pitch_cents(i32::from(p.random_pitch), r)
+            + laws::tuning_cents(i32::from(p.tuning.0), i32::from(p.tuning.1), key)
             + f64::from(p.detune_cents);
         let pt = &mut self.pt;
         let ops = slot_ops(s);
@@ -4857,6 +4863,50 @@ mod tests {
         e.note_on(0, 1, 60, 100.0, &mut |_| {});
         let hz = f64::from(e.lanes[0].inc[0][0]) / 4_294_967_296.0 * RATE;
         assert!((hz - laws::FIXED_MAX_HZ).abs() < 0.01, "{hz}");
+    }
+
+    /// Micro tuning against round 7's readings (cents off the same note untuned, within 1.5 cent; the
+    /// 1/4 tone and 1/8 tone scales and the quarter-flat Arabic classes within 0.3): scale, root,
+    /// note shift, key, reading. Fixed-mode operators keep equal temperament.
+    #[test]
+    fn micro_tuning() {
+        let cents = |got: f64, want: f64| 1200.0 * (got / want).log2();
+        for (scale, root, shift, key, want) in [
+            (1, 0, 0, 60, 15.8),
+            (1, 0, 0, 69, 0.0),
+            (1, 4, 0, 60, -24.7),
+            (1, 2, 0, 66, -14.6),
+            (4, 0, 0, 64, -3.5),
+            (4, 7, 0, 71, -7.7),
+            (3, 11, 0, 61, -3.7),
+            (6, 5, 0, 66, 49.7),
+            (7, 3, 0, 48, 1200.0),
+            (7, 0, 0, 60, 600.0),
+            (7, 0, 3, 60, 450.0),
+            (8, 7, 0, 84, -1500.2),
+            (9, 4, 0, 61, -99.7),
+            (10, 3, 0, 60, 49.6),
+            (10, 3, 0, 69, 0.0),
+            (12, 9, 0, 63, -49.8),
+            (13, 0, 0, 62, 0.0),
+        ] {
+            let text = format!("tuning_scale={scale} tuning_root={root} note_shift={shift}");
+            let tol = if matches!(scale, 6..=8 | 10..=12) { 0.3 } else { 1.5 };
+            let at =
+                |t: &str, k: u8| zero_crossing_hz(&play::<Native>(&carrier(1, t), k, 100.0, 1000, 100)[BLOCK * 4..]);
+            let plain = format!("note_shift={shift}");
+            let c = cents(at(&text, key), at(&plain, key));
+            assert!((c - want).abs() < tol, "{text} key {key}: {c} cents, read {want}");
+        }
+        let x = play::<Native>(
+            &carrier(1, "op1.mode=1 op1.coarse=15 tuning_scale=7"),
+            60,
+            100.0,
+            1000,
+            100,
+        );
+        let y = play::<Native>(&carrier(1, "op1.mode=1 op1.coarse=15"), 60, 100.0, 1000, 100);
+        assert!(cents(zero_crossing_hz(&x[BLOCK * 4..]), zero_crossing_hz(&y[BLOCK * 4..])).abs() < 0.05);
     }
 
     /// The pitch a note keeps: key follow about its centre, the part's velocity sensitivity and

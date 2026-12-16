@@ -425,6 +425,8 @@ pub enum Part {
     BendDown = COMMON.len() as isize + FILTER.len() as isize + 7,
     Detune = COMMON.len() as isize + FILTER.len() as isize + 8,
     NoteShift = COMMON.len() as isize + FILTER.len() as isize + 9,
+    TuningScale = COMMON.len() as isize + FILTER.len() as isize + 10,
+    TuningRoot = COMMON.len() as isize + FILTER.len() as isize + 11,
     VelocityDepth = COMMON.len() as isize + FILTER.len() as isize + 12,
     VelocityOffset = COMMON.len() as isize + FILTER.len() as isize + 13,
     SlfoPhase = COMMON.len() as isize + FILTER.len() as isize + 14,

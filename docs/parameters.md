@@ -154,8 +154,8 @@ parameter takes a default from a model, so every row says No. See
 | 207 | bend_down | Part | -48 | 24 | -2 | yes | semitones at full bend down, -48 to 24 | part | No | The pitch at full bend down (-8192), as bend_up |
 | 208 | detune | Part | -128 | 127 | 0 | yes | -128 to 127: cents by a measured table, none within 2 of 0 | part | No | Cents, not hertz (the same at every key): measured every eighth value, nothing within 2 of 0, straight between, ratio-mode operators |
 | 209 | note_shift | Part | -48 | 48 | 0 | yes | semitones -48 to 48 | part | No | Whole semitones before the pitch grid |
-| 210 | tuning_scale | Part | 0 | 212 | 0 | yes | 0 to 212 | none | No | Not played yet, M7 (controllers, tuning): docs/coverage.md has no law for it. |
-| 211 | tuning_root | Part | 0 | 11 | 0 | yes | 0 to 11 | none | No | Not played yet, M7 (controllers, tuning): docs/coverage.md has no law for it. |
+| 210 | tuning_scale | Part | 0 | 212 | 0 | yes | 0 equal temperament, 1-5 pure major, pure minor, Werckmeister, Kirnberger, Valloti and Young, 6 quarter shift, 7 quarter tone, 8 eighth tone, 9 Indian, 10-12 Arabic 1-3 | none | No | Cents by pitch class from the root (the A stays), ratio-mode operators; 13 and up play as equal temperament |
+| 211 | tuning_root | Part | 0 | 11 | 0 | yes | 0 C to 11 B | none | No | The tuning tables turn with the root |
 | 212 | velocity_depth | Part | 0 | 127 | 64 | yes | 0 to 127 (64 is no change) | part | No | V d / 64 + 2 (o - 64), at most 127 |
 | 213 | velocity_offset | Part | 0 | 127 | 64 | yes | 0 to 127 (64 is no change) | part | No | As velocity_depth |
 | 214 | slfo_phase | Part | 0 | 5 | 0 | yes | 0 to 5: 0, 90, 120, 180, 240, 270 degrees | none | No | The sound LFO, one a sound, evaluated every 16 frames (docs/design.md, 3.6): starts at 0, 90, 120, 180, 240 or 270 degrees |
