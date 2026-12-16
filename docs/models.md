@@ -45,7 +45,7 @@ file the row names.
 | Layout version | 2 | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout pages | `operators`, `voice`, `filter`, `part` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout screen modes | `full`, `compact` | `Layouts/fm.json` (`full`), `Layouts/fm-compact.json` (`compact`) |
-| Layout element kinds | `knob`, `label`, `list`, `switch`, `widget` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
+| Layout element kinds | `knob`, `label`, `list`, `selection`, `switch`, `widget` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 
 The output bus is a CLAP parameter (id 10000) but not a sound parameter: it is not in the
 sound format, it is held per sound context (`Slot::bus`) and it appears in a state's `sound`
@@ -55,11 +55,13 @@ line. The sound name is held per sound context (`Main::names`) and appears in a 
 no row in the table.
 
 The layout files are not read by the plugin: they are the host's and the editor's. Their
-`pages` hold `label`, `list`, `knob`, `switch` and `widget` elements. The operators page is
-three `widget` elements, whose files are in `Layouts/widgets/` and which name the parameters they
+`pages` hold `label`, `list`, `knob`, `switch`, `selection` and `widget` elements. The operators page is
+five `widget` elements sharing one `selection` named `operator` (the operator table chooses it; the selection's own
+buttons are hidden by a rule that is never true), whose files are in `Layouts/widgets/` and which name the parameters they
 draw by id: `operators.slint` (each operator's level, coarse ratio, fine, mode and detune: 40
-parameters), `algorithm.slint` (the algorithm and feedback, ids 30 and 31) and `envelopes.slint`
-(each operator's four envelope times and levels: 64 parameters, in the order the file says).
+parameters), `algorithm.slint` (the algorithm and feedback, ids 30 and 31), `envelopes.slint` (each
+operator's four envelope times and levels and its output level: 72 parameters), `stages.slint` (the chosen operator's
+envelope stages: 64) and `scaling.slint` (its key scaling and velocity: 64), each in the order its file says.
 Each has a `fallback` element (a `list` or a `label`) for a host that does not draw widgets. The
 widgets' parameters are the ones the plugin reports through `oscairn.ui`'s `param_hint`
 (`crates/fm-clap/src/ffi.rs`, `view_field` and `FM_VIEW`, view 1), by their ids; that mapping is

@@ -1,89 +1,62 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The FM operators as a table (the contract's widget API 1): a row for each of the eight operators, its number in the
-// operator's color, then its output level (a bar and the value), coarse ratio, fine, mode and detune, each cell the plugin's
-// own value text. Bound, 40 parameters in this order: operator n (0 to 7) at 5 n, then level, coarse, fine, mode, detune.
-// Every cell is a focus stop, so the dial and the screen knobs reach each one and the host changes the parameter.
+// The FM operators as a table that also chooses the operator (the contract's widget API 1, the page's shared selection "operator"):
+// a row for each of the eight operators, its number in the operator's color, its output level (a bar and the value), coarse ratio,
+// fine, mode and detune, each the plugin's own value text. A touch on a row, or a press on it (the dial, then ENTER), chooses it; a
+// knob turned on a row chooses it and changes its armed value, and a press on the chosen row arms the next of its five.
+// Bound, 40 parameters in this order: operator n (0 to 7) at 5 n, then level, coarse, fine, mode, detune.
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
 
 export component Operators inherits OscairnWidget {
     in property <[float]> values;
     in property <[string]> texts;
+    in property <[int]> steps;
+    in property <int> selected: -1;
     out property <[Stop]> stops: [
-        { x: 0.11, y: 0.1, w: 0.29, h: 0.1125, label: "Operator 1 level", kind: "value", index: 0 },
-        { x: 0.41, y: 0.1, w: 0.14, h: 0.1125, label: "Operator 1 coarse ratio", kind: "value", index: 1 },
-        { x: 0.56, y: 0.1, w: 0.14, h: 0.1125, label: "Operator 1 fine", kind: "value", index: 2 },
-        { x: 0.71, y: 0.1, w: 0.15, h: 0.1125, label: "Operator 1 mode", kind: "value", index: 3 },
-        { x: 0.87, y: 0.1, w: 0.13, h: 0.1125, label: "Operator 1 detune", kind: "value", index: 4 },
-        { x: 0.11, y: 0.2125, w: 0.29, h: 0.1125, label: "Operator 2 level", kind: "value", index: 5 },
-        { x: 0.41, y: 0.2125, w: 0.14, h: 0.1125, label: "Operator 2 coarse ratio", kind: "value", index: 6 },
-        { x: 0.56, y: 0.2125, w: 0.14, h: 0.1125, label: "Operator 2 fine", kind: "value", index: 7 },
-        { x: 0.71, y: 0.2125, w: 0.15, h: 0.1125, label: "Operator 2 mode", kind: "value", index: 8 },
-        { x: 0.87, y: 0.2125, w: 0.13, h: 0.1125, label: "Operator 2 detune", kind: "value", index: 9 },
-        { x: 0.11, y: 0.325, w: 0.29, h: 0.1125, label: "Operator 3 level", kind: "value", index: 10 },
-        { x: 0.41, y: 0.325, w: 0.14, h: 0.1125, label: "Operator 3 coarse ratio", kind: "value", index: 11 },
-        { x: 0.56, y: 0.325, w: 0.14, h: 0.1125, label: "Operator 3 fine", kind: "value", index: 12 },
-        { x: 0.71, y: 0.325, w: 0.15, h: 0.1125, label: "Operator 3 mode", kind: "value", index: 13 },
-        { x: 0.87, y: 0.325, w: 0.13, h: 0.1125, label: "Operator 3 detune", kind: "value", index: 14 },
-        { x: 0.11, y: 0.4375, w: 0.29, h: 0.1125, label: "Operator 4 level", kind: "value", index: 15 },
-        { x: 0.41, y: 0.4375, w: 0.14, h: 0.1125, label: "Operator 4 coarse ratio", kind: "value", index: 16 },
-        { x: 0.56, y: 0.4375, w: 0.14, h: 0.1125, label: "Operator 4 fine", kind: "value", index: 17 },
-        { x: 0.71, y: 0.4375, w: 0.15, h: 0.1125, label: "Operator 4 mode", kind: "value", index: 18 },
-        { x: 0.87, y: 0.4375, w: 0.13, h: 0.1125, label: "Operator 4 detune", kind: "value", index: 19 },
-        { x: 0.11, y: 0.55, w: 0.29, h: 0.1125, label: "Operator 5 level", kind: "value", index: 20 },
-        { x: 0.41, y: 0.55, w: 0.14, h: 0.1125, label: "Operator 5 coarse ratio", kind: "value", index: 21 },
-        { x: 0.56, y: 0.55, w: 0.14, h: 0.1125, label: "Operator 5 fine", kind: "value", index: 22 },
-        { x: 0.71, y: 0.55, w: 0.15, h: 0.1125, label: "Operator 5 mode", kind: "value", index: 23 },
-        { x: 0.87, y: 0.55, w: 0.13, h: 0.1125, label: "Operator 5 detune", kind: "value", index: 24 },
-        { x: 0.11, y: 0.6625, w: 0.29, h: 0.1125, label: "Operator 6 level", kind: "value", index: 25 },
-        { x: 0.41, y: 0.6625, w: 0.14, h: 0.1125, label: "Operator 6 coarse ratio", kind: "value", index: 26 },
-        { x: 0.56, y: 0.6625, w: 0.14, h: 0.1125, label: "Operator 6 fine", kind: "value", index: 27 },
-        { x: 0.71, y: 0.6625, w: 0.15, h: 0.1125, label: "Operator 6 mode", kind: "value", index: 28 },
-        { x: 0.87, y: 0.6625, w: 0.13, h: 0.1125, label: "Operator 6 detune", kind: "value", index: 29 },
-        { x: 0.11, y: 0.775, w: 0.29, h: 0.1125, label: "Operator 7 level", kind: "value", index: 30 },
-        { x: 0.41, y: 0.775, w: 0.14, h: 0.1125, label: "Operator 7 coarse ratio", kind: "value", index: 31 },
-        { x: 0.56, y: 0.775, w: 0.14, h: 0.1125, label: "Operator 7 fine", kind: "value", index: 32 },
-        { x: 0.71, y: 0.775, w: 0.15, h: 0.1125, label: "Operator 7 mode", kind: "value", index: 33 },
-        { x: 0.87, y: 0.775, w: 0.13, h: 0.1125, label: "Operator 7 detune", kind: "value", index: 34 },
-        { x: 0.11, y: 0.8875, w: 0.29, h: 0.1125, label: "Operator 8 level", kind: "value", index: 35 },
-        { x: 0.41, y: 0.8875, w: 0.14, h: 0.1125, label: "Operator 8 coarse ratio", kind: "value", index: 36 },
-        { x: 0.56, y: 0.8875, w: 0.14, h: 0.1125, label: "Operator 8 fine", kind: "value", index: 37 },
-        { x: 0.71, y: 0.8875, w: 0.15, h: 0.1125, label: "Operator 8 mode", kind: "value", index: 38 },
-        { x: 0.87, y: 0.8875, w: 0.13, h: 0.1125, label: "Operator 8 detune", kind: "value", index: 39 },
+        { x: 0, y: 0.1111, w: 1, h: 0.1111, label: "Operator 1", kind: "adjust", index: 0 },
+        { x: 0, y: 0.2222, w: 1, h: 0.1111, label: "Operator 2", kind: "adjust", index: 5 },
+        { x: 0, y: 0.3333, w: 1, h: 0.1111, label: "Operator 3", kind: "adjust", index: 10 },
+        { x: 0, y: 0.4444, w: 1, h: 0.1111, label: "Operator 4", kind: "adjust", index: 15 },
+        { x: 0, y: 0.5556, w: 1, h: 0.1111, label: "Operator 5", kind: "adjust", index: 20 },
+        { x: 0, y: 0.6667, w: 1, h: 0.1111, label: "Operator 6", kind: "adjust", index: 25 },
+        { x: 0, y: 0.7778, w: 1, h: 0.1111, label: "Operator 7", kind: "adjust", index: 30 },
+        { x: 0, y: 0.8889, w: 1, h: 0.1111, label: "Operator 8", kind: "adjust", index: 35 }
     ];
-    // Columns as fractions of the width, each with its heading (the level's bar spans its column).
-    property <[float]> xs: [0.11, 0.41, 0.56, 0.71, 0.87];
-    property <[float]> ws: [0.29, 0.14, 0.14, 0.15, 0.13];
-    property <[string]> heads: ["Level", "Crs", "Fine", "Mode", "Det"];
-    property <length> rowh: root.height * 0.1125;
-    Rectangle { background: Theme.surface; border-radius: Theme.radius; }
-    for h[k] in root.heads: Text {
-        x: root.xs[k] * root.width; y: 0; width: root.ws[k] * root.width; height: root.height * 0.1;
-        color: Theme.muted; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; text: h;
+    callback begin(int);
+    callback set(int, float);
+    callback end(int);
+    callback choose(int);
+    callback adjust(int, int);
+    callback activate(int);
+    property <int> armed: 0;
+    adjust(stop, delta) => {
+        root.choose(stop);
+        root.begin(stop * 5 + root.armed);
+        root.set(stop * 5 + root.armed, max(0, min(1, root.values[stop * 5 + root.armed] + delta * (root.steps[stop * 5 + root.armed] > 0 ? 1 / root.steps[stop * 5 + root.armed] : 0.01))));
+        root.end(stop * 5 + root.armed);
     }
-    Text { x: 0; y: 0; width: root.width * 0.1; height: root.height * 0.1; color: Theme.muted; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; text: "Op"; }
+    activate(stop) => {
+        if (root.selected == stop) { root.armed = Math.mod(root.armed + 1, 5); }
+        root.choose(stop);
+    }
+    property <[string]> heads: ["Op", "Level", "Crs", "Fine", "Mod", "Det"];
+    property <[float]> colx: [0.0, 0.1, 0.4, 0.56, 0.72, 0.86];
+    property <[float]> colw: [0.1, 0.3, 0.16, 0.16, 0.14, 0.14];
+    property <length> rowh: root.height / 9;
+    Rectangle { background: Theme.surface; border-radius: Theme.radius; }
+    for k in 6: Text {
+        x: root.colx[k] * root.width; y: 0; width: root.colw[k] * root.width; height: root.rowh;
+        color: Theme.muted; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; text: root.heads[k];
+    }
+    // The chosen row's frame, and the armed value's ring.
+    Rectangle { x: 0; y: (root.selected + 1) * root.rowh; width: root.width; height: root.rowh; visible: root.selected >= 0; border-width: Theme.stroke; border-color: Theme.operators[max(root.selected, 0)]; }
+    Rectangle { x: root.colx[root.armed + 1] * root.width; y: (root.selected + 1) * root.rowh + 2px; width: root.colw[root.armed + 1] * root.width; height: root.rowh - 4px; visible: root.selected >= 0; border-width: Theme.hair; border-color: Theme.ink; }
     for n in 8: Rectangle {
-        y: root.height * 0.1 + n * root.rowh;
-        height: root.rowh;
-        width: root.width;
-        Rectangle {
-            x: 2px; y: 2px; width: root.width * 0.1 - 4px; height: root.rowh - 4px;
-            background: Theme.operators[n];
-            border-radius: Theme.radius / 2;
-            Text { text: n + 1; color: Theme.on-accent; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-        }
-        // The level: a bar of the value with its text over it.
-        Rectangle {
-            x: root.xs[0] * root.width + 2px; y: 2px; width: root.ws[0] * root.width - 4px; height: root.rowh - 4px;
-            background: Theme.background;
-            border-width: Theme.hair; border-color: Theme.border;
-            Rectangle { x: 0; width: parent.width * root.values[n * 5]; background: Theme.operators[n]; opacity: 0.7; }
-            Text { text: root.texts[n * 5]; color: Theme.ink; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-        }
-        for k in 4: Rectangle {
-            x: root.xs[k + 1] * root.width + 2px; y: 2px; width: root.ws[k + 1] * root.width - 4px; height: root.rowh - 4px;
-            background: Theme.raised;
-            border-width: Theme.hair; border-color: Theme.border;
-            Text { text: root.texts[n * 5 + k + 1]; color: Theme.ink; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; }
-        }
+        y: (n + 1) * root.rowh; width: root.width; height: root.rowh;
+        // Only the bar and the texts read values, each its own row, so a change repaints that cell.
+        Text { x: 0; width: root.colw[0] * root.width; color: Theme.operators[n]; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: n + 1; }
+        Rectangle { x: root.colx[1] * root.width + 2px; y: 2px; width: (root.colw[1] * root.width - 4px) * root.values[n * 5]; height: root.rowh - 4px; background: Theme.operators[n].with-alpha(0.6); }
+        Text { x: root.colx[1] * root.width; width: root.colw[1] * root.width; color: Theme.ink; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: root.texts[n * 5]; }
+        for k in 4: Text { x: root.colx[k + 2] * root.width; width: root.colw[k + 2] * root.width; color: Theme.ink; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; text: root.texts[n * 5 + k + 1]; }
+        TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.choose(n); } } }
     }
 }

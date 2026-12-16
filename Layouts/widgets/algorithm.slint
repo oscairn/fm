@@ -29,20 +29,25 @@ export component Algorithm inherits OscairnWidget {
     pure function cy(q: int) -> length { return root.topy + (q / 4 + 0.5) * root.rowh; }
     Rectangle { background: Theme.surface; border-radius: Theme.radius; }
     Text { x: Theme.pad; y: 0; height: root.height * 0.14; color: Theme.ink; font-size: Theme.small; font-weight: 700; vertical-alignment: center;
-           text: "Algorithm " + root.texts[0]; }
+           text: (root.width < 200px ? "Alg " : "Algorithm ") + root.texts[0]; }
     Text { x: root.width / 2 + Theme.pad; y: 0; height: root.height * 0.14; color: Theme.ink; font-size: Theme.small; font-weight: 700; vertical-alignment: center;
-           text: "Feedback " + root.texts[1]; }
+           text: (root.width < 200px ? "FB " : "Feedback ") + root.texts[1]; }
     Rectangle { x: root.busx; y: root.topy; width: Theme.hair; height: root.height - root.topy - 4px; background: Theme.muted; }
     Text { x: root.busx + 4px; y: root.topy; height: root.height - root.topy - 4px; color: Theme.muted; font-size: Theme.small; vertical-alignment: center; text: "Out"; }
+    // Each wire is a Path boxed to its own ends (a full-widget Path costs a full-widget raster).
     for k in 18: Path {
         property <int> s: root.segs[root.starts[root.rt] + k];
+        property <length> ax: root.cx(Math.mod(Math.floor(s / 8), 8)) + (Math.mod(Math.floor(s / 4194304), 2) == 1 ? root.boxw / 2 : 0px);
+        property <length> ay: root.cy(Math.mod(Math.floor(s / 1024), 64));
+        property <length> bx: root.cx(Math.mod(Math.floor(s / 64), 16)) - (Math.floor(s / 8388608) == 1 ? root.boxw / 2 : 0px);
+        property <length> by: root.cy(Math.mod(Math.floor(s / 65536), 64));
         visible: root.starts[root.rt] + k < root.starts[root.rt + 1];
         stroke: Theme.operators[Math.mod(s, 8)];
         stroke-width: Theme.stroke;
-        viewbox-width: root.width / 1px;
-        viewbox-height: root.height / 1px;
-        MoveTo { x: (root.cx(Math.mod(Math.floor(s / 8), 8)) + (Math.mod(Math.floor(s / 4194304), 2) == 1 ? root.boxw / 2 : 0px)) / 1px; y: root.cy(Math.mod(Math.floor(s / 1024), 64)) / 1px; }
-        LineTo { x: (root.cx(Math.mod(Math.floor(s / 64), 16)) - (Math.floor(s / 8388608) == 1 ? root.boxw / 2 : 0px)) / 1px; y: root.cy(Math.mod(Math.floor(s / 65536), 64)) / 1px; }
+        x: min(ax, bx) - 3px; y: min(ay, by) - 3px; width: abs(ax - bx) + 6px; height: abs(ay - by) + 6px;
+        viewbox-x: self.x / 1px; viewbox-y: self.y / 1px; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
+        MoveTo { x: ax / 1px; y: ay / 1px; }
+        LineTo { x: bx / 1px; y: by / 1px; }
     }
     // The feedback: out of the top of one box, over the boxes, into the top of another (or the same).
     Path {
@@ -56,8 +61,8 @@ export component Algorithm inherits OscairnWidget {
         visible: root.values[1] > 0 && root.fbf > 0;
         stroke: Theme.ink;
         stroke-width: Theme.hair + root.values[1] * Theme.hair * 2;
-        viewbox-width: root.width / 1px;
-        viewbox-height: root.height / 1px;
+        x: min(xa, xb) - 3px; y: over - 3px; width: abs(xa - xb) + 6px; height: max(ya, yb) - over + 6px;
+        viewbox-x: self.x / 1px; viewbox-y: self.y / 1px; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
         MoveTo { x: xa / 1px; y: ya / 1px; }
         LineTo { x: xa / 1px; y: over / 1px; }
         LineTo { x: xb / 1px; y: over / 1px; }

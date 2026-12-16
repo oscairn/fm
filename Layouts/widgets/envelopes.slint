@@ -1,110 +1,75 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The eight operators' amplitude envelopes on common axes (the contract's widget API 1): a line in each operator's color,
-// stages left to right (attack, decay 1, decay 2, a hold, release), level up. The chosen operator's line is thick and
-// bright with a handle on each node, the others thin and dim. The chosen operator is the focus stop the cursor is on (the
-// numbered chips at the left, which a touch on a chip also takes). A press on a chip arms the next of the operator's eight
-// parameters and the knob changes the armed one; a drag on a handle moves its time (across) and its level (up).
-// Bound, 64 parameters in this order: operator n (0 to 7) at 8 n, then attack time, attack level, decay 1 time and level,
-// decay 2 time and level, release time and level. The operators' output levels are not bound (the contract's most is 64
-// parameters), so a line is not scaled by them; the operator table beside it shows them.
+// The eight operators' amplitude envelopes on common axes (the contract's widget API 1): a line in each operator's color, stages left to
+// right (attack, decay 1, decay 2, a hold, release), level up, each line scaled by its operator's output level. The chosen operator (the
+// page's shared selection "operator", chosen in the operator table) is thick and bright with a handle on each node, the others thin and
+// dim. A drag on a handle moves its time (across) and its level (up). The stages' cells beside it are the dial's way to every value.
+// Bound, 72 parameters in this order: operator n (0 to 7) at 9 n, then attack time, attack level, decay 1 time and level, decay 2 time and
+// level, release time and level, output level.
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
 
 export component Envelopes inherits OscairnWidget {
     in property <[float]> values;
     in property <[string]> texts;
-    in property <[int]> steps;
-    in property <int> focused: -1;
-    // An adjust stop's index is the parameter the host opens a gesture on when the knob turns: the operator's first (attack time).
-    out property <[Stop]> stops: [
-        { x: 0, y: 0, w: 0.1, h: 0.1125, label: "Operator 1 envelope", kind: "adjust", index: 0 },
-        { x: 0, y: 0.1125, w: 0.1, h: 0.1125, label: "Operator 2 envelope", kind: "adjust", index: 8 },
-        { x: 0, y: 0.225, w: 0.1, h: 0.1125, label: "Operator 3 envelope", kind: "adjust", index: 16 },
-        { x: 0, y: 0.3375, w: 0.1, h: 0.1125, label: "Operator 4 envelope", kind: "adjust", index: 24 },
-        { x: 0, y: 0.45, w: 0.1, h: 0.1125, label: "Operator 5 envelope", kind: "adjust", index: 32 },
-        { x: 0, y: 0.5625, w: 0.1, h: 0.1125, label: "Operator 6 envelope", kind: "adjust", index: 40 },
-        { x: 0, y: 0.675, w: 0.1, h: 0.1125, label: "Operator 7 envelope", kind: "adjust", index: 48 },
-        { x: 0, y: 0.7875, w: 0.1, h: 0.1125, label: "Operator 8 envelope", kind: "adjust", index: 56 },
-    ];
-    callback select(int);
+    in property <int> selected: -1;
+    out property <[Stop]> stops: [];
     callback begin(int);
     callback set(int, float);
     callback end(int);
-    callback adjust(int, int);
-    callback activate(int);
-    // The chosen operator, and which of its eight parameters the knob changes.
-    property <int> sel: 0;
-    property <int> armed: 0;
-    property <[string]> names: ["attack time", "attack level", "decay 1 time", "decay 1 level", "decay 2 time", "decay 2 level", "release time", "release level"];
-    changed focused => { if (root.focused >= 0 && root.focused < 8) { root.sel = root.focused; } }
-    adjust(stop, delta) => {
-        root.sel = stop;
-        root.begin(stop * 8 + root.armed);
-        root.set(stop * 8 + root.armed, max(0, min(1, root.values[stop * 8 + root.armed] + delta * (root.steps[stop * 8 + root.armed] > 0 ? 1 / root.steps[stop * 8 + root.armed] : 0.01))));
-        root.end(stop * 8 + root.armed);
-    }
-    activate(stop) => {
-        if (root.sel == stop) { root.armed = Math.mod(root.armed + 1, 8); }
-        root.sel = stop;
-    }
-    // The plot: a frame from the chips to the tags' room, under the readout.
-    property <length> pl: root.width * 0.1 + Theme.gap;
-    property <length> pw: root.width - root.pl - Theme.gap;
-    property <length> pt: 7px;
-    property <length> ph: root.height * 0.84 - root.pt;
+    property <int> sel: max(root.selected, 0);
+    property <length> pt: 6px;
+    property <length> ph: root.height - root.pt - 14px;
+    property <length> pw: root.width;
     property <length> hold: root.pw * 0.14;
     property <length> seg: (root.pw - root.hold) / 4;
     property <length> least: min(20px, root.seg / 4);
-    Rectangle { x: root.pl; y: root.pt; width: root.pw; height: root.ph; background: Theme.surface; border-width: Theme.hair; border-color: Theme.border; }
-    // The chips.
-    for n in 8: Rectangle {
-        x: 0; y: n * root.height * 0.1125 + 1px; width: root.width * 0.1; height: root.height * 0.1125 - 2px;
-        background: Theme.operators[n];
-        opacity: n == root.sel ? 1 : 0.55;
-        border-width: n == root.sel ? Theme.stroke : 0px;
-        border-color: Theme.ink;
-        Text { text: n + 1; color: Theme.on-accent; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-        TouchArea { clicked => { root.sel = n; root.select(n); } }
+    Rectangle { y: root.pt; width: root.pw; height: root.ph; background: Theme.surface; border-width: Theme.hair; border-color: Theme.border; }
+    // A node of operator n's line: j 0 the origin, 1 to 3 the stages' ends, 4 the hold's end, 5 the release's end.
+    pure function px(n: int, j: int) -> length {
+        return j == 0 ? 0px : (j == 1 ? root.least + root.values[n * 9] * (root.seg - root.least)
+            : (j == 2 ? root.seg + root.least + root.values[n * 9 + 2] * (root.seg - root.least)
+            : (j == 3 ? 2 * root.seg + root.least + root.values[n * 9 + 4] * (root.seg - root.least)
+            : (j == 4 ? 3 * root.seg + root.hold
+            : 3 * root.seg + root.hold + root.least + root.values[n * 9 + 6] * (root.seg - root.least)))));
     }
-    // The lines: the other operators first, the chosen one over them.
-    for m in 8: Path {
+    pure function py(n: int, j: int) -> length {
+        return j == 0 ? root.ph : root.ph * (1 - root.values[n * 9 + 8] * root.values[n * 9 + (j == 4 ? 5 : 2 * j - 1)]);
+    }
+    // The lines, each segment a Path boxed to its own ends (a plot-sized Path costs a plot-sized raster): the other operators first,
+    // the chosen one over them.
+    for i in 40: Path {
+        property <int> m: Math.floor(i / 5);
         property <int> n: m == 7 ? root.sel : (m < root.sel ? m : m + 1);
-        property <int> b: n * 8;
-        property <length> x1: root.least + root.values[b] * (root.seg - root.least);
-        property <length> x2: root.seg + root.least + root.values[b + 2] * (root.seg - root.least);
-        property <length> x3: 2 * root.seg + root.least + root.values[b + 4] * (root.seg - root.least);
-        property <length> x4: 3 * root.seg + root.hold + root.least + root.values[b + 6] * (root.seg - root.least);
-        x: root.pl; y: root.pt; width: root.pw; height: root.ph;
-        stroke: Theme.operators[n];
+        property <int> j: Math.mod(i, 5);
+        property <length> ax: root.px(n, j);
+        property <length> ay: root.py(n, j);
+        property <length> bx: root.px(n, j + 1);
+        property <length> by: root.py(n, j + 1);
+        stroke: n == root.sel ? Theme.operators[n] : Theme.operators[n].with-alpha(0.45);
         stroke-width: n == root.sel ? Theme.stroke * 1.5 : Theme.hair;
-        opacity: n == root.sel ? 1 : 0.45;
-        viewbox-width: root.pw / 1px;
-        viewbox-height: root.ph / 1px;
-        MoveTo { x: 0; y: root.ph / 1px; }
-        LineTo { x: x1 / 1px; y: (root.ph * (1 - root.values[b + 1])) / 1px; }
-        LineTo { x: x2 / 1px; y: (root.ph * (1 - root.values[b + 3])) / 1px; }
-        LineTo { x: x3 / 1px; y: (root.ph * (1 - root.values[b + 5])) / 1px; }
-        LineTo { x: (3 * root.seg + root.hold) / 1px; y: (root.ph * (1 - root.values[b + 5])) / 1px; }
-        LineTo { x: x4 / 1px; y: (root.ph * (1 - root.values[b + 7])) / 1px; }
+        x: min(ax, bx) - 3px; y: root.pt + min(ay, by) - 3px; width: abs(ax - bx) + 6px; height: abs(ay - by) + 6px;
+        viewbox-x: self.x / 1px; viewbox-y: (self.y - root.pt) / 1px; viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
+        MoveTo { x: ax / 1px; y: ay / 1px; }
+        LineTo { x: bx / 1px; y: by / 1px; }
     }
-    // The chosen operator's handles, the armed parameter's node ringed.
+    // The chosen operator's handles.
     for s in 4: Rectangle {
-        property <int> t: root.sel * 8 + 2 * s;
+        property <int> t: root.sel * 9 + 2 * s;
+        property <float> lv: root.values[root.sel * 9 + 8];
         property <float> t0;
         property <float> l0;
-        x: root.pl + (s == 3 ? 3 * root.seg + root.hold : s * root.seg) + root.least + root.values[t] * (root.seg - root.least) - 6px;
-        y: root.pt + root.ph * (1 - root.values[t + 1]) - 6px;
+        x: (s == 3 ? 3 * root.seg + root.hold : s * root.seg) + root.least + root.values[t] * (root.seg - root.least) - 6px;
+        y: root.pt + root.ph * (1 - lv * root.values[t + 1]) - 6px;
         width: 12px;
         height: 12px;
         border-radius: 6px;
         background: Theme.operators[root.sel];
-        border-width: Math.floor(root.armed / 2) == s ? Theme.stroke : Theme.hair;
+        border-width: Theme.hair;
         border-color: Theme.ink;
         TouchArea {
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down) {
                     t0 = root.values[t];
                     l0 = root.values[t + 1];
-                    root.armed = 2 * s;
                     root.begin(t);
                     root.begin(t + 1);
                 } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
@@ -114,10 +79,10 @@ export component Envelopes inherits OscairnWidget {
             }
             moved => {
                 root.set(t, max(0, min(1, t0 + (self.mouse-x - self.pressed-x) / (root.seg - root.least))));
-                root.set(t + 1, max(0, min(1, l0 - (self.mouse-y - self.pressed-y) / root.ph)));
+                root.set(t + 1, max(0, min(1, l0 - (self.mouse-y - self.pressed-y) / (root.ph * max(lv, 0.05)))));
             }
         }
     }
-    Text { x: root.pl; y: root.height * 0.86; width: root.pw; height: root.height * 0.14; color: Theme.ink; font-size: Theme.small; vertical-alignment: center;
-           text: "Operator " + (root.sel + 1) + " " + root.names[root.armed] + " " + root.texts[root.sel * 8 + root.armed]; }
+    Text { x: 0; y: root.height - 14px; width: root.pw; height: 14px; color: Theme.ink; font-size: Theme.small; vertical-alignment: center;
+           text: "Operator " + (root.sel + 1) + "  output level " + root.texts[root.sel * 9 + 8]; }
 }
