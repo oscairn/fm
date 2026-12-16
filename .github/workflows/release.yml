@@ -50,7 +50,7 @@ jobs:
       - name: Toolchain (pinned by rust-toolchain.toml)
         run: rustup show active-toolchain
       - name: Cache Cargo
-        if: inputs.cache != false && vars.OSCAIRN_CI_CACHE != 'off'
+        if: github.event.inputs.cache != 'false' && vars.OSCAIRN_CI_CACHE != 'off'
         uses: actions/cache@v4
         with:
           path: |
