@@ -18,7 +18,7 @@ sound format: [sound-format.md](sound-format.md); differences from the reference
 | Operators | eight operators, the seven operator forms (sine, all harmonics, odd harmonics, resonant, with spread and formant), the 88 routings, feedback, level and envelope laws, level scaling | the level controller sensitivity |
 | Pitch | ratio and fixed frequencies, the operator and common pitch envelopes, key follow, velocity, random pitch, detune, bend, portamento, mono and key assign | micro tuning |
 | Filter | the filter types with the filter envelope | the output high-pass |
-| LFOs | the voice LFO; the sound LFO with all waves, destinations, the user wave and tempo sync | the sound LFO's random speed (measured, its law not resolved) |
+| LFOs | the voice LFO; the sound LFO with all waves, destinations, the user wave and tempo sync | |
 | Modulation | the seven macros; the channel controllers and note volume; controller boxes on the operator level and frequency, cutoff, resonance, the voice LFO's speed and depths, and the pitch | the other box destinations; Key Controller Sets |
 | Voices and output | random, alternate and scaling pan; key-on delay time and note length (tempo sync at the host's tempo); stereo output; part envelope offsets | |
 
@@ -61,7 +61,7 @@ In the personal library, the FM parts' mod-wheel controller boxes: 16 carried in
 | `op8.key_ctrl_set1`: not played | 9 | 23 | yes | open |
 | `op5.key_ctrl_set1`: not played | 9 | 22 | yes | open |
 | `slfo_tempo_sync`: not played | 9 | 19 | yes | done (0.6.6): the note length at the host's tempo (measured at 120) |
-| `slfo_random_speed`: not played | 9 | 13 | yes | open; measured in 0.6.6's round (a new random rate each cycle), its law not resolved |
+| `slfo_random_speed`: not played | 9 | 13 | yes | done (round 6): each cycle at a uniform rate in 1 +- depth / 128 of the stored one |
 | `op7.key_ctrl_set2`: not played | 8 | 23 | yes | open |
 | `op1.key_ctrl_set2`: not played | 8 | 21 | yes | open |
 | `op4.key_ctrl_set1`: not played | 8 | 21 | yes | open |

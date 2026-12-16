@@ -263,6 +263,9 @@ pub struct Prepared {
     /// formant (the stepped destinations' starting points), and the feedback amount at 0-7.
     slfo: u8,
     slfo_hz: f32,
+    /// The sound LFO's random speed depth (0 to 127 / 128, 0 with tempo sync): each cycle runs at
+    /// 1 + depth x (a uniform value in [-1, 1)) times the stored rate.
+    slfo_rand: f32,
     slfo_wave: u8,
     slfo_start: u32,
     slfo_reset: u8,
@@ -411,6 +414,8 @@ struct Slfo {
     wait: u32,
     rnd: u32,
     held: f32,
+    /// The rate of the cycle under way against the stored one.
+    f: f32,
 }
 
 const SLFO0: Slfo = Slfo {
@@ -419,6 +424,7 @@ const SLFO0: Slfo = Slfo {
     wait: 0,
     rnd: SEED,
     held: 0.0,
+    f: 1.0,
 };
 
 impl Prepared {
@@ -505,6 +511,7 @@ impl Prepared {
             lfo_speed: (false, 0),
             slfo: 0,
             slfo_hz: 0.0,
+            slfo_rand: 0.0,
             slfo_wave: 0,
             slfo_start: 0,
             slfo_reset: 0,
@@ -776,6 +783,12 @@ impl Prepared {
             | if self.filter.uses_slfo() { SLFO_POST } else { 0 };
         // with tempo sync at 120 until the engine sets its host's tempo ([`Engine::sync`])
         self.slfo_hz = slfo_sync_hz(s, 120.0).unwrap_or(laws::slfo_hz(part(Part::SlfoSpeed, 0)) as f32);
+        // (measured without tempo sync only)
+        self.slfo_rand = if slfo_sync_hz(s, 120.0).is_some() {
+            0.0
+        } else {
+            part(Part::SlfoRandom, 0) as f32 / 128.0
+        };
         self.slfo_wave = part(Part::SlfoWave, 0).clamp(0, 12) as u8;
         // phase 0, 90, 120, 180, 240, 270 degrees
         const PHASES: [u32; 6] = [0, 1 << 30, 0x5555_5555, 1 << 31, 0xaaaa_aaab, 3 << 30];
@@ -3152,12 +3165,24 @@ impl Slfo {
             self.ph = p.slfo_start;
             self.wait = (laws::SLFO_START_S * rate) as u32;
             self.held = random_bipolar(&mut self.rnd);
+            self.draw(p);
             self.t = 0;
         } else if first {
             let inc = u64::from(lfo_inc(p.slfo_hz, rate));
             self.ph = p.slfo_start.wrapping_add(inc.wrapping_mul(now) as u32);
             self.t = 0;
         }
+    }
+
+    /// The rate of the next cycle: 1 + the random speed depth times a uniform value in [-1, 1)
+    /// (measured: each cycle's rate against the stored one is uniform over that span, at depths
+    /// 64 and 127); nothing is drawn without the random speed.
+    fn draw(&mut self, p: &Prepared) {
+        self.f = if p.slfo_rand > 0.0 {
+            1.0 + p.slfo_rand * random_bipolar(&mut self.rnd)
+        } else {
+            1.0
+        };
     }
 
     /// Runs `frames` frames on in control steps of 16 (the last shorter), its value at each step's
@@ -3175,9 +3200,15 @@ impl Slfo {
             let still = self.wait.min(n);
             self.wait = self.wait.saturating_sub(still);
             let run = n.saturating_sub(still);
-            let next = self.ph.wrapping_add(inc.wrapping_mul(run));
+            let step = if p.slfo_rand > 0.0 {
+                (inc as f32 * self.f) as u32
+            } else {
+                inc
+            };
+            let next = self.ph.wrapping_add(step.wrapping_mul(run));
             if next < self.ph {
                 self.held = random_bipolar(&mut self.rnd);
+                self.draw(p);
             }
             (self.ph, self.t) = (next, self.t.saturating_add(run));
             *v = slfo_wave(p, next, self.held) * slfo_env(self.t as f32, &env);
@@ -6640,6 +6671,55 @@ mod tests {
             !same(&still, &wheel_play(&r, 0, &[(40, 127)], 60, 160)),
             "the release read at the note-off"
         );
+    }
+
+    /// The sound LFO's random speed: each cycle runs at 1 + depth / 128 x a uniform value in
+    /// [-1, 1) times the stored rate (measured on the reference, 2026-12-15: uniform over that
+    /// span at depths 64 and 127), drawn again at every cycle; none without it.
+    #[test]
+    fn sound_lfo_random_speed() {
+        let cycles = |depth: i32| {
+            let p = sound(&format!(
+                "slfo_wave=2 slfo_speed=63 slfo_key_on_reset=1 slfo_random_speed={depth}"
+            ));
+            let (mut s, mut out) = (SLFO0, [0.0; BLOCK / STEP]);
+            s.key_on(&p, true, 0, RATE);
+            let (mut last, mut frames, mut f) = (None::<u32>, 0u32, Vec::new());
+            let base = RATE / f64::from(p.slfo_hz);
+            while f.len() < 600 {
+                let before = s.ph;
+                s.steps(&p, RATE, STEP, &mut out);
+                frames += STEP as u32;
+                if s.ph < before {
+                    if last.is_some() {
+                        f.push(base / f64::from(frames - last.unwrap_or(0)));
+                    }
+                    last = Some(frames);
+                }
+            }
+            f
+        };
+        // (a cycle's length is known to a step of 16 frames in 4000)
+        let none = cycles(0);
+        assert!(none.iter().all(|x| (x - 1.0).abs() < 0.01), "no random speed: steady");
+        for (depth, a) in [(64, 0.5), (127, 127.0 / 128.0)] {
+            let f = cycles(depth);
+            let (lo, hi) = (1.0 - a, 1.0 + a);
+            let mean = f.iter().sum::<f64>() / f.len() as f64;
+            assert!(
+                f.iter().all(|&x| x > lo - 0.02 && x < hi + 0.02),
+                "depth {depth}: within the span"
+            );
+            assert!((mean - 1.0).abs() < 0.06, "depth {depth}: mean {mean}");
+            // a quarter of the cycles in each quarter of the span
+            for q in 0..4 {
+                let n = f
+                    .iter()
+                    .filter(|&&x| ((x - lo) / (hi - lo) * 4.0).floor() as i32 == q)
+                    .count();
+                assert!((105..=195).contains(&n), "depth {depth}: quarter {q} holds {n} of 600");
+            }
+        }
     }
 
     /// The same bits on every target and back end (checked on every CI target), sines and forms.
