@@ -44,15 +44,16 @@ fn layout(path: &str) -> (String, String, String, Vec<String>, HashMap<u32, Vec<
     let mut pages: Vec<String> = Vec::new();
     let mut ids: HashMap<u32, Vec<String>> = HashMap::new();
     let mut page = String::new();
-    for line in text.lines() {
-        let line = line.trim();
+    for raw in text.lines() {
+        let line = raw.trim();
         if let Some(rest) = line.strip_prefix("\"format\": \"") {
             format = rest.split('"').next().unwrap_or("").to_string();
         } else if let Some(rest) = line.strip_prefix("\"version\": ") {
             version = rest.split([',', ' ']).next().unwrap_or("").to_string();
         } else if let Some(rest) = line.strip_prefix("\"mode\": \"") {
             mode = rest.split('"').next().unwrap_or("").to_string();
-        } else if let Some(rest) = line.strip_prefix("\"id\": \"") {
+        } else if let (Some(rest), true) = (line.strip_prefix("\"id\": \""), raw.starts_with("   \"id\"")) {
+            // a page's id is the one at the pages' depth (a table's is a string too)
             page = rest.split('"').next().unwrap_or("").to_string();
             if !pages.contains(&page) {
                 pages.push(page.clone());
@@ -76,7 +77,7 @@ fn parameters_md_matches_the_parameter_list() {
     let compact = layout("../../Layouts/fm-compact.json");
     assert_eq!(
         (format.as_str(), version.as_str()),
-        ("oscairn.layout", "1"),
+        ("oscairn.layout", "2"),
         "Layouts/fm.json: format or version"
     );
     assert_eq!(mode, "full", "Layouts/fm.json: screen mode");
