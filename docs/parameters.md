@@ -47,16 +47,15 @@ compact) have the same four pages; the compact file differs only in `screen`.
 
 | Page id | Title | Holds |
 | --- | --- | --- |
-| `operators` | Operators | the FM operator view (`element: view`, `name: fm`), not a parameter |
+| `operators` | Operators | five widgets: a table of each operator's level, coarse ratio, fine, mode and detune (it chooses the operator), every operator's amplitude envelope, the chosen operator's envelope stages and its key scaling and velocity, and the algorithm (with the feedback) as a signal flow |
 | `voice` | Voice | the voice LFO, the pitch, pan and key-on delay parameters |
 | `filter` | Filter | the filter and filter envelope parameters |
 | `part` | Part | the part, portamento, bend, velocity and sound LFO parameters |
 
-Most parameters are on no page: the pages hold the controls the layout shows, and the FM
-operator view (`crates/fm-clap/src/ffi.rs`, `view_field`) shows the algorithm, feedback
-and each operator's level, ratio (coarse), fine, detune, frequency mode, four-stage
-envelope, key scaling and level velocity without a layout page. "none" in the table means no
-page of either layout file shows the parameter.
+Most parameters are on no page: the pages hold the controls the layout shows. The operators
+page shows the algorithm, the feedback, and each operator's level, coarse ratio, fine, mode,
+detune and four envelope times and levels; key scaling and level velocity are on no page.
+"none" in the table means no page of either layout file shows the parameter.
 
 ## The table
 
@@ -98,8 +97,8 @@ parameter takes a default from a model, so every row says No. See
 | 27 | lfo_pitch_depth | Common | 0 | 99 | 0 | yes | depth 0 to 99 | voice | No | Twice the six-operator depth (depth × 165 / 64 steps, 99 as 256) times each operator's offset, ratio-mode operators |
 | 28 | lfo_amp_depth | Common | 0 | 99 | 0 | yes | depth 0 to 99 | voice | No | Each operator loses, straight in dB from the LFO's top, the measured offset-7 swing times its offset's eighths, through the carrier envelope's bend below about 45 dB |
 | 29 | lfo_filter_depth | Common | 0 | 99 | 0 | yes | depth 0 to 99 | voice | No | The voice LFO's value at each step's end (as its pitch route: the triangle from its top) moves the cutoff 68 cents a depth step at its peak |
-| 30 | algorithm | Common | 1 | 88 | 69 | yes | routing 1 to 88 | none | No | The 88 routings as data, checked against the model's documented chart (routing 70 as the reference plays it: 1 and 2 both modulate 3) |
-| 31 | feedback | Common | 0 | 7 | 0 | yes | 0 to 7 | none | No | A modulator feeds back its own output: 2^(f - 9) cycles of phase per unit of the sum of its last two outputs |
+| 30 | algorithm | Common | 1 | 88 | 69 | yes | routing 1 to 88 | operators | No | The 88 routings as data, checked against the model's documented chart (routing 70 as the reference plays it: 1 and 2 both modulate 3) |
+| 31 | feedback | Common | 0 | 7 | 0 | yes | 0 to 7 | operators | No | A modulator feeds back its own output: 2^(f - 9) cycles of phase per unit of the sum of its last two outputs |
 | 32 | lfo_speed_range | Common | 0 | 1 | 1 | yes | 0 normal, 1 extended | none | No | Normal or extended |
 | 33 | lfo_extended_speed | Common | 0 | 415 | 60 | yes | rate value 0 to 415 (extended range) | none | No | The extended range's measured rate table, every fifth value, straight between (0.002 to 1357 Hz) |
 | 34 | macro_depth | Common | -99 | 99 | 0 | yes | macro value -99 to 99 | none | No | Added to modulators' levels, divided by 1 + feedback (cut towards 0) on the operator that feeds back, per sound |
@@ -507,12 +506,12 @@ parameter takes a default from a model, so every row says No. See
 | 1037 | op1.slfo_box2 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1038 | op1.slfo_box3 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
 | 1040 | op1.key_on_reset | Operator 1 | 0 | 1 | 1 | yes | 0 off (free-running phase), 1 on (phase 0 at key-on) | none | No | On: phase 0 at key-on |
-| 1041 | op1.mode | Operator 1 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | none | No | Ratio or fixed, as below |
-| 1042 | op1.coarse | Operator 1 | 0 | 31 | 1 | yes | 0 to 31 | none | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
-| 1043 | op1.fine | Operator 1 | 0 | 127 | 0 | yes | 0 to 127 | none | No | As coarse |
-| 1044 | op1.detune | Operator 1 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | none | No | Measured table by key (cents), on 1/1024-octave steps |
+| 1041 | op1.mode | Operator 1 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | operators | No | Ratio or fixed, as below |
+| 1042 | op1.coarse | Operator 1 | 0 | 31 | 1 | yes | 0 to 31 | operators | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
+| 1043 | op1.fine | Operator 1 | 0 | 127 | 0 | yes | 0 to 127 | operators | No | As coarse |
+| 1044 | op1.detune | Operator 1 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | operators | No | Measured table by key (cents), on 1/1024-octave steps |
 | 1045 | op1.fixed_key_follow | Operator 1 | 0 | 99 | 0 | yes | 0 to 99 | none | No | Fixed-mode operators: measured cents a key about key 60, on the grid |
-| 1046 | op1.pitch_velocity | Operator 1 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | none | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
+| 1046 | op1.pitch_velocity | Operator 1 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | operators | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
 | 1047 | op1.form | Operator 1 | 0 | 6 | 0 | yes | 0 sine, 1 all harmonics 1, 2 all harmonics 2, 3 odd harmonics 1, 4 odd harmonics 2, 5 resonant 1, 6 resonant 2 | none | No | Sine |
 | 1048 | op1.spread | Operator 1 | 0 | 7 | 0 | yes | 0 to 7 | none | No | A table per form and spread |
 | 1049 | op1.formant | Operator 1 | 0 | 99 | 0 | yes | 0 to 99 | none | No | The centre harmonic formant + 1 |
@@ -520,23 +519,23 @@ parameter takes a default from a model, so every row says No. See
 | 1051 | op1.pitch_eg_level_attack | Operator 1 | -50 | 50 | 0 | yes | pitch envelope level, -50 to 50 | none | No | As pitch_eg_level_initial |
 | 1052 | op1.pitch_eg_time_attack | Operator 1 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | A constant rate in cents/ms, measured table |
 | 1053 | op1.pitch_eg_time_decay | Operator 1 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As pitch_eg_time_attack |
-| 1054 | op1.eg_level_attack | Operator 1 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
-| 1055 | op1.eg_level_decay1 | Operator 1 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1056 | op1.eg_level_decay2 | Operator 1 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1057 | op1.eg_level_release | Operator 1 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1058 | op1.eg_time_attack | Operator 1 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted rate table |
-| 1059 | op1.eg_time_decay1 | Operator 1 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table, straight in dB |
-| 1060 | op1.eg_time_decay2 | Operator 1 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
-| 1061 | op1.eg_time_release | Operator 1 | 0 | 99 | 40 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
+| 1054 | op1.eg_level_attack | Operator 1 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
+| 1055 | op1.eg_level_decay1 | Operator 1 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1056 | op1.eg_level_decay2 | Operator 1 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1057 | op1.eg_level_release | Operator 1 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1058 | op1.eg_time_attack | Operator 1 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted rate table |
+| 1059 | op1.eg_time_decay1 | Operator 1 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted time table, straight in dB |
+| 1060 | op1.eg_time_decay2 | Operator 1 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
+| 1061 | op1.eg_time_release | Operator 1 | 0 | 99 | 40 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
 | 1062 | op1.eg_time_hold | Operator 1 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table |
-| 1063 | op1.eg_time_key_follow | Operator 1 | 0 | 7 | 0 | yes | 0 to 7 | none | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
-| 1064 | op1.level | Operator 1 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | Carrier curve |
-| 1065 | op1.scaling_break | Operator 1 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | none | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
-| 1066 | op1.scaling_low_depth | Operator 1 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, below it |
-| 1067 | op1.scaling_high_depth | Operator 1 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, above it |
-| 1068 | op1.scaling_low_curve | Operator 1 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
-| 1069 | op1.scaling_high_curve | Operator 1 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_low_curve |
-| 1070 | op1.level_velocity | Operator 1 | -7 | 7 | 0 | yes | -7 to 7 | none | No | Measured table at 17 velocities, fractional velocities between |
+| 1063 | op1.eg_time_key_follow | Operator 1 | 0 | 7 | 0 | yes | 0 to 7 | operators | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
+| 1064 | op1.level | Operator 1 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | Carrier curve |
+| 1065 | op1.scaling_break | Operator 1 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | operators | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
+| 1066 | op1.scaling_low_depth | Operator 1 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, below it |
+| 1067 | op1.scaling_high_depth | Operator 1 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, above it |
+| 1068 | op1.scaling_low_curve | Operator 1 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
+| 1069 | op1.scaling_high_curve | Operator 1 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_low_curve |
+| 1070 | op1.level_velocity | Operator 1 | -7 | 7 | 0 | yes | -7 to 7 | operators | No | Measured table at 17 velocities, fractional velocities between |
 | 1071 | op1.lfo_pitch_offset | Operator 1 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's pitch depth: 0, 10, 20, 33, 56, 96, 160, 256 steps (measured at depths 30 and 99) |
 | 1072 | op1.lfo_amp_offset | Operator 1 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's amplitude loss: 0, 1, 2, 4, 5, 6, 7, 8 eighths (measured at depths 16, 30, 70 and 99) |
 | 1073 | op1.pitch_ctrl_sens | Operator 1 | -7 | 7 | 0 | yes | -7 to 7 | none | No | The operator frequency boxes' share (destination 105, boxN_dst): sens / 7 of 3600 cents a full box, negative down, none at 0 (measured on the reference: 6 points within 1.5 cents) |
@@ -584,12 +583,12 @@ parameter takes a default from a model, so every row says No. See
 | 1137 | op2.slfo_box2 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1138 | op2.slfo_box3 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
 | 1140 | op2.key_on_reset | Operator 2 | 0 | 1 | 1 | yes | 0 off (free-running phase), 1 on (phase 0 at key-on) | none | No | On: phase 0 at key-on |
-| 1141 | op2.mode | Operator 2 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | none | No | Ratio or fixed, as below |
-| 1142 | op2.coarse | Operator 2 | 0 | 31 | 1 | yes | 0 to 31 | none | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
-| 1143 | op2.fine | Operator 2 | 0 | 127 | 0 | yes | 0 to 127 | none | No | As coarse |
-| 1144 | op2.detune | Operator 2 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | none | No | Measured table by key (cents), on 1/1024-octave steps |
+| 1141 | op2.mode | Operator 2 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | operators | No | Ratio or fixed, as below |
+| 1142 | op2.coarse | Operator 2 | 0 | 31 | 1 | yes | 0 to 31 | operators | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
+| 1143 | op2.fine | Operator 2 | 0 | 127 | 0 | yes | 0 to 127 | operators | No | As coarse |
+| 1144 | op2.detune | Operator 2 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | operators | No | Measured table by key (cents), on 1/1024-octave steps |
 | 1145 | op2.fixed_key_follow | Operator 2 | 0 | 99 | 0 | yes | 0 to 99 | none | No | Fixed-mode operators: measured cents a key about key 60, on the grid |
-| 1146 | op2.pitch_velocity | Operator 2 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | none | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
+| 1146 | op2.pitch_velocity | Operator 2 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | operators | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
 | 1147 | op2.form | Operator 2 | 0 | 6 | 0 | yes | 0 sine, 1 all harmonics 1, 2 all harmonics 2, 3 odd harmonics 1, 4 odd harmonics 2, 5 resonant 1, 6 resonant 2 | none | No | Sine |
 | 1148 | op2.spread | Operator 2 | 0 | 7 | 0 | yes | 0 to 7 | none | No | A table per form and spread |
 | 1149 | op2.formant | Operator 2 | 0 | 99 | 0 | yes | 0 to 99 | none | No | The centre harmonic formant + 1 |
@@ -597,23 +596,23 @@ parameter takes a default from a model, so every row says No. See
 | 1151 | op2.pitch_eg_level_attack | Operator 2 | -50 | 50 | 0 | yes | pitch envelope level, -50 to 50 | none | No | As pitch_eg_level_initial |
 | 1152 | op2.pitch_eg_time_attack | Operator 2 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | A constant rate in cents/ms, measured table |
 | 1153 | op2.pitch_eg_time_decay | Operator 2 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As pitch_eg_time_attack |
-| 1154 | op2.eg_level_attack | Operator 2 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
-| 1155 | op2.eg_level_decay1 | Operator 2 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1156 | op2.eg_level_decay2 | Operator 2 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1157 | op2.eg_level_release | Operator 2 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1158 | op2.eg_time_attack | Operator 2 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted rate table |
-| 1159 | op2.eg_time_decay1 | Operator 2 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table, straight in dB |
-| 1160 | op2.eg_time_decay2 | Operator 2 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
-| 1161 | op2.eg_time_release | Operator 2 | 0 | 99 | 40 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
+| 1154 | op2.eg_level_attack | Operator 2 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
+| 1155 | op2.eg_level_decay1 | Operator 2 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1156 | op2.eg_level_decay2 | Operator 2 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1157 | op2.eg_level_release | Operator 2 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1158 | op2.eg_time_attack | Operator 2 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted rate table |
+| 1159 | op2.eg_time_decay1 | Operator 2 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted time table, straight in dB |
+| 1160 | op2.eg_time_decay2 | Operator 2 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
+| 1161 | op2.eg_time_release | Operator 2 | 0 | 99 | 40 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
 | 1162 | op2.eg_time_hold | Operator 2 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table |
-| 1163 | op2.eg_time_key_follow | Operator 2 | 0 | 7 | 0 | yes | 0 to 7 | none | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
-| 1164 | op2.level | Operator 2 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | Carrier curve |
-| 1165 | op2.scaling_break | Operator 2 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | none | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
-| 1166 | op2.scaling_low_depth | Operator 2 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, below it |
-| 1167 | op2.scaling_high_depth | Operator 2 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, above it |
-| 1168 | op2.scaling_low_curve | Operator 2 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
-| 1169 | op2.scaling_high_curve | Operator 2 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_low_curve |
-| 1170 | op2.level_velocity | Operator 2 | -7 | 7 | 0 | yes | -7 to 7 | none | No | Measured table at 17 velocities, fractional velocities between |
+| 1163 | op2.eg_time_key_follow | Operator 2 | 0 | 7 | 0 | yes | 0 to 7 | operators | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
+| 1164 | op2.level | Operator 2 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | Carrier curve |
+| 1165 | op2.scaling_break | Operator 2 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | operators | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
+| 1166 | op2.scaling_low_depth | Operator 2 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, below it |
+| 1167 | op2.scaling_high_depth | Operator 2 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, above it |
+| 1168 | op2.scaling_low_curve | Operator 2 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
+| 1169 | op2.scaling_high_curve | Operator 2 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_low_curve |
+| 1170 | op2.level_velocity | Operator 2 | -7 | 7 | 0 | yes | -7 to 7 | operators | No | Measured table at 17 velocities, fractional velocities between |
 | 1171 | op2.lfo_pitch_offset | Operator 2 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's pitch depth: 0, 10, 20, 33, 56, 96, 160, 256 steps (measured at depths 30 and 99) |
 | 1172 | op2.lfo_amp_offset | Operator 2 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's amplitude loss: 0, 1, 2, 4, 5, 6, 7, 8 eighths (measured at depths 16, 30, 70 and 99) |
 | 1173 | op2.pitch_ctrl_sens | Operator 2 | -7 | 7 | 0 | yes | -7 to 7 | none | No | The operator frequency boxes' share (destination 105, boxN_dst): sens / 7 of 3600 cents a full box, negative down, none at 0 (measured on the reference: 6 points within 1.5 cents) |
@@ -661,12 +660,12 @@ parameter takes a default from a model, so every row says No. See
 | 1237 | op3.slfo_box2 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1238 | op3.slfo_box3 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
 | 1240 | op3.key_on_reset | Operator 3 | 0 | 1 | 1 | yes | 0 off (free-running phase), 1 on (phase 0 at key-on) | none | No | On: phase 0 at key-on |
-| 1241 | op3.mode | Operator 3 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | none | No | Ratio or fixed, as below |
-| 1242 | op3.coarse | Operator 3 | 0 | 31 | 1 | yes | 0 to 31 | none | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
-| 1243 | op3.fine | Operator 3 | 0 | 127 | 0 | yes | 0 to 127 | none | No | As coarse |
-| 1244 | op3.detune | Operator 3 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | none | No | Measured table by key (cents), on 1/1024-octave steps |
+| 1241 | op3.mode | Operator 3 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | operators | No | Ratio or fixed, as below |
+| 1242 | op3.coarse | Operator 3 | 0 | 31 | 1 | yes | 0 to 31 | operators | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
+| 1243 | op3.fine | Operator 3 | 0 | 127 | 0 | yes | 0 to 127 | operators | No | As coarse |
+| 1244 | op3.detune | Operator 3 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | operators | No | Measured table by key (cents), on 1/1024-octave steps |
 | 1245 | op3.fixed_key_follow | Operator 3 | 0 | 99 | 0 | yes | 0 to 99 | none | No | Fixed-mode operators: measured cents a key about key 60, on the grid |
-| 1246 | op3.pitch_velocity | Operator 3 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | none | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
+| 1246 | op3.pitch_velocity | Operator 3 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | operators | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
 | 1247 | op3.form | Operator 3 | 0 | 6 | 0 | yes | 0 sine, 1 all harmonics 1, 2 all harmonics 2, 3 odd harmonics 1, 4 odd harmonics 2, 5 resonant 1, 6 resonant 2 | none | No | Sine |
 | 1248 | op3.spread | Operator 3 | 0 | 7 | 0 | yes | 0 to 7 | none | No | A table per form and spread |
 | 1249 | op3.formant | Operator 3 | 0 | 99 | 0 | yes | 0 to 99 | none | No | The centre harmonic formant + 1 |
@@ -674,23 +673,23 @@ parameter takes a default from a model, so every row says No. See
 | 1251 | op3.pitch_eg_level_attack | Operator 3 | -50 | 50 | 0 | yes | pitch envelope level, -50 to 50 | none | No | As pitch_eg_level_initial |
 | 1252 | op3.pitch_eg_time_attack | Operator 3 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | A constant rate in cents/ms, measured table |
 | 1253 | op3.pitch_eg_time_decay | Operator 3 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As pitch_eg_time_attack |
-| 1254 | op3.eg_level_attack | Operator 3 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
-| 1255 | op3.eg_level_decay1 | Operator 3 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1256 | op3.eg_level_decay2 | Operator 3 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1257 | op3.eg_level_release | Operator 3 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1258 | op3.eg_time_attack | Operator 3 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted rate table |
-| 1259 | op3.eg_time_decay1 | Operator 3 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table, straight in dB |
-| 1260 | op3.eg_time_decay2 | Operator 3 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
-| 1261 | op3.eg_time_release | Operator 3 | 0 | 99 | 40 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
+| 1254 | op3.eg_level_attack | Operator 3 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
+| 1255 | op3.eg_level_decay1 | Operator 3 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1256 | op3.eg_level_decay2 | Operator 3 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1257 | op3.eg_level_release | Operator 3 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1258 | op3.eg_time_attack | Operator 3 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted rate table |
+| 1259 | op3.eg_time_decay1 | Operator 3 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted time table, straight in dB |
+| 1260 | op3.eg_time_decay2 | Operator 3 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
+| 1261 | op3.eg_time_release | Operator 3 | 0 | 99 | 40 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
 | 1262 | op3.eg_time_hold | Operator 3 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table |
-| 1263 | op3.eg_time_key_follow | Operator 3 | 0 | 7 | 0 | yes | 0 to 7 | none | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
-| 1264 | op3.level | Operator 3 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | Carrier curve |
-| 1265 | op3.scaling_break | Operator 3 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | none | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
-| 1266 | op3.scaling_low_depth | Operator 3 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, below it |
-| 1267 | op3.scaling_high_depth | Operator 3 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, above it |
-| 1268 | op3.scaling_low_curve | Operator 3 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
-| 1269 | op3.scaling_high_curve | Operator 3 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_low_curve |
-| 1270 | op3.level_velocity | Operator 3 | -7 | 7 | 0 | yes | -7 to 7 | none | No | Measured table at 17 velocities, fractional velocities between |
+| 1263 | op3.eg_time_key_follow | Operator 3 | 0 | 7 | 0 | yes | 0 to 7 | operators | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
+| 1264 | op3.level | Operator 3 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | Carrier curve |
+| 1265 | op3.scaling_break | Operator 3 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | operators | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
+| 1266 | op3.scaling_low_depth | Operator 3 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, below it |
+| 1267 | op3.scaling_high_depth | Operator 3 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, above it |
+| 1268 | op3.scaling_low_curve | Operator 3 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
+| 1269 | op3.scaling_high_curve | Operator 3 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_low_curve |
+| 1270 | op3.level_velocity | Operator 3 | -7 | 7 | 0 | yes | -7 to 7 | operators | No | Measured table at 17 velocities, fractional velocities between |
 | 1271 | op3.lfo_pitch_offset | Operator 3 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's pitch depth: 0, 10, 20, 33, 56, 96, 160, 256 steps (measured at depths 30 and 99) |
 | 1272 | op3.lfo_amp_offset | Operator 3 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's amplitude loss: 0, 1, 2, 4, 5, 6, 7, 8 eighths (measured at depths 16, 30, 70 and 99) |
 | 1273 | op3.pitch_ctrl_sens | Operator 3 | -7 | 7 | 0 | yes | -7 to 7 | none | No | The operator frequency boxes' share (destination 105, boxN_dst): sens / 7 of 3600 cents a full box, negative down, none at 0 (measured on the reference: 6 points within 1.5 cents) |
@@ -738,12 +737,12 @@ parameter takes a default from a model, so every row says No. See
 | 1337 | op4.slfo_box2 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1338 | op4.slfo_box3 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
 | 1340 | op4.key_on_reset | Operator 4 | 0 | 1 | 1 | yes | 0 off (free-running phase), 1 on (phase 0 at key-on) | none | No | On: phase 0 at key-on |
-| 1341 | op4.mode | Operator 4 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | none | No | Ratio or fixed, as below |
-| 1342 | op4.coarse | Operator 4 | 0 | 31 | 1 | yes | 0 to 31 | none | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
-| 1343 | op4.fine | Operator 4 | 0 | 127 | 0 | yes | 0 to 127 | none | No | As coarse |
-| 1344 | op4.detune | Operator 4 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | none | No | Measured table by key (cents), on 1/1024-octave steps |
+| 1341 | op4.mode | Operator 4 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | operators | No | Ratio or fixed, as below |
+| 1342 | op4.coarse | Operator 4 | 0 | 31 | 1 | yes | 0 to 31 | operators | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
+| 1343 | op4.fine | Operator 4 | 0 | 127 | 0 | yes | 0 to 127 | operators | No | As coarse |
+| 1344 | op4.detune | Operator 4 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | operators | No | Measured table by key (cents), on 1/1024-octave steps |
 | 1345 | op4.fixed_key_follow | Operator 4 | 0 | 99 | 0 | yes | 0 to 99 | none | No | Fixed-mode operators: measured cents a key about key 60, on the grid |
-| 1346 | op4.pitch_velocity | Operator 4 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | none | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
+| 1346 | op4.pitch_velocity | Operator 4 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | operators | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
 | 1347 | op4.form | Operator 4 | 0 | 6 | 0 | yes | 0 sine, 1 all harmonics 1, 2 all harmonics 2, 3 odd harmonics 1, 4 odd harmonics 2, 5 resonant 1, 6 resonant 2 | none | No | Sine |
 | 1348 | op4.spread | Operator 4 | 0 | 7 | 0 | yes | 0 to 7 | none | No | A table per form and spread |
 | 1349 | op4.formant | Operator 4 | 0 | 99 | 0 | yes | 0 to 99 | none | No | The centre harmonic formant + 1 |
@@ -751,23 +750,23 @@ parameter takes a default from a model, so every row says No. See
 | 1351 | op4.pitch_eg_level_attack | Operator 4 | -50 | 50 | 0 | yes | pitch envelope level, -50 to 50 | none | No | As pitch_eg_level_initial |
 | 1352 | op4.pitch_eg_time_attack | Operator 4 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | A constant rate in cents/ms, measured table |
 | 1353 | op4.pitch_eg_time_decay | Operator 4 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As pitch_eg_time_attack |
-| 1354 | op4.eg_level_attack | Operator 4 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
-| 1355 | op4.eg_level_decay1 | Operator 4 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1356 | op4.eg_level_decay2 | Operator 4 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1357 | op4.eg_level_release | Operator 4 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1358 | op4.eg_time_attack | Operator 4 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted rate table |
-| 1359 | op4.eg_time_decay1 | Operator 4 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table, straight in dB |
-| 1360 | op4.eg_time_decay2 | Operator 4 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
-| 1361 | op4.eg_time_release | Operator 4 | 0 | 99 | 40 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
+| 1354 | op4.eg_level_attack | Operator 4 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
+| 1355 | op4.eg_level_decay1 | Operator 4 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1356 | op4.eg_level_decay2 | Operator 4 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1357 | op4.eg_level_release | Operator 4 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1358 | op4.eg_time_attack | Operator 4 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted rate table |
+| 1359 | op4.eg_time_decay1 | Operator 4 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted time table, straight in dB |
+| 1360 | op4.eg_time_decay2 | Operator 4 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
+| 1361 | op4.eg_time_release | Operator 4 | 0 | 99 | 40 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
 | 1362 | op4.eg_time_hold | Operator 4 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table |
-| 1363 | op4.eg_time_key_follow | Operator 4 | 0 | 7 | 0 | yes | 0 to 7 | none | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
-| 1364 | op4.level | Operator 4 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | Carrier curve |
-| 1365 | op4.scaling_break | Operator 4 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | none | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
-| 1366 | op4.scaling_low_depth | Operator 4 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, below it |
-| 1367 | op4.scaling_high_depth | Operator 4 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, above it |
-| 1368 | op4.scaling_low_curve | Operator 4 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
-| 1369 | op4.scaling_high_curve | Operator 4 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_low_curve |
-| 1370 | op4.level_velocity | Operator 4 | -7 | 7 | 0 | yes | -7 to 7 | none | No | Measured table at 17 velocities, fractional velocities between |
+| 1363 | op4.eg_time_key_follow | Operator 4 | 0 | 7 | 0 | yes | 0 to 7 | operators | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
+| 1364 | op4.level | Operator 4 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | Carrier curve |
+| 1365 | op4.scaling_break | Operator 4 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | operators | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
+| 1366 | op4.scaling_low_depth | Operator 4 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, below it |
+| 1367 | op4.scaling_high_depth | Operator 4 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, above it |
+| 1368 | op4.scaling_low_curve | Operator 4 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
+| 1369 | op4.scaling_high_curve | Operator 4 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_low_curve |
+| 1370 | op4.level_velocity | Operator 4 | -7 | 7 | 0 | yes | -7 to 7 | operators | No | Measured table at 17 velocities, fractional velocities between |
 | 1371 | op4.lfo_pitch_offset | Operator 4 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's pitch depth: 0, 10, 20, 33, 56, 96, 160, 256 steps (measured at depths 30 and 99) |
 | 1372 | op4.lfo_amp_offset | Operator 4 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's amplitude loss: 0, 1, 2, 4, 5, 6, 7, 8 eighths (measured at depths 16, 30, 70 and 99) |
 | 1373 | op4.pitch_ctrl_sens | Operator 4 | -7 | 7 | 0 | yes | -7 to 7 | none | No | The operator frequency boxes' share (destination 105, boxN_dst): sens / 7 of 3600 cents a full box, negative down, none at 0 (measured on the reference: 6 points within 1.5 cents) |
@@ -815,12 +814,12 @@ parameter takes a default from a model, so every row says No. See
 | 1437 | op5.slfo_box2 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1438 | op5.slfo_box3 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
 | 1440 | op5.key_on_reset | Operator 5 | 0 | 1 | 1 | yes | 0 off (free-running phase), 1 on (phase 0 at key-on) | none | No | On: phase 0 at key-on |
-| 1441 | op5.mode | Operator 5 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | none | No | Ratio or fixed, as below |
-| 1442 | op5.coarse | Operator 5 | 0 | 31 | 1 | yes | 0 to 31 | none | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
-| 1443 | op5.fine | Operator 5 | 0 | 127 | 0 | yes | 0 to 127 | none | No | As coarse |
-| 1444 | op5.detune | Operator 5 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | none | No | Measured table by key (cents), on 1/1024-octave steps |
+| 1441 | op5.mode | Operator 5 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | operators | No | Ratio or fixed, as below |
+| 1442 | op5.coarse | Operator 5 | 0 | 31 | 1 | yes | 0 to 31 | operators | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
+| 1443 | op5.fine | Operator 5 | 0 | 127 | 0 | yes | 0 to 127 | operators | No | As coarse |
+| 1444 | op5.detune | Operator 5 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | operators | No | Measured table by key (cents), on 1/1024-octave steps |
 | 1445 | op5.fixed_key_follow | Operator 5 | 0 | 99 | 0 | yes | 0 to 99 | none | No | Fixed-mode operators: measured cents a key about key 60, on the grid |
-| 1446 | op5.pitch_velocity | Operator 5 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | none | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
+| 1446 | op5.pitch_velocity | Operator 5 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | operators | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
 | 1447 | op5.form | Operator 5 | 0 | 6 | 0 | yes | 0 sine, 1 all harmonics 1, 2 all harmonics 2, 3 odd harmonics 1, 4 odd harmonics 2, 5 resonant 1, 6 resonant 2 | none | No | Sine |
 | 1448 | op5.spread | Operator 5 | 0 | 7 | 0 | yes | 0 to 7 | none | No | A table per form and spread |
 | 1449 | op5.formant | Operator 5 | 0 | 99 | 0 | yes | 0 to 99 | none | No | The centre harmonic formant + 1 |
@@ -828,23 +827,23 @@ parameter takes a default from a model, so every row says No. See
 | 1451 | op5.pitch_eg_level_attack | Operator 5 | -50 | 50 | 0 | yes | pitch envelope level, -50 to 50 | none | No | As pitch_eg_level_initial |
 | 1452 | op5.pitch_eg_time_attack | Operator 5 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | A constant rate in cents/ms, measured table |
 | 1453 | op5.pitch_eg_time_decay | Operator 5 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As pitch_eg_time_attack |
-| 1454 | op5.eg_level_attack | Operator 5 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
-| 1455 | op5.eg_level_decay1 | Operator 5 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1456 | op5.eg_level_decay2 | Operator 5 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1457 | op5.eg_level_release | Operator 5 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1458 | op5.eg_time_attack | Operator 5 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted rate table |
-| 1459 | op5.eg_time_decay1 | Operator 5 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table, straight in dB |
-| 1460 | op5.eg_time_decay2 | Operator 5 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
-| 1461 | op5.eg_time_release | Operator 5 | 0 | 99 | 40 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
+| 1454 | op5.eg_level_attack | Operator 5 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
+| 1455 | op5.eg_level_decay1 | Operator 5 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1456 | op5.eg_level_decay2 | Operator 5 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1457 | op5.eg_level_release | Operator 5 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1458 | op5.eg_time_attack | Operator 5 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted rate table |
+| 1459 | op5.eg_time_decay1 | Operator 5 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted time table, straight in dB |
+| 1460 | op5.eg_time_decay2 | Operator 5 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
+| 1461 | op5.eg_time_release | Operator 5 | 0 | 99 | 40 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
 | 1462 | op5.eg_time_hold | Operator 5 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table |
-| 1463 | op5.eg_time_key_follow | Operator 5 | 0 | 7 | 0 | yes | 0 to 7 | none | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
-| 1464 | op5.level | Operator 5 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | Carrier curve |
-| 1465 | op5.scaling_break | Operator 5 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | none | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
-| 1466 | op5.scaling_low_depth | Operator 5 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, below it |
-| 1467 | op5.scaling_high_depth | Operator 5 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, above it |
-| 1468 | op5.scaling_low_curve | Operator 5 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
-| 1469 | op5.scaling_high_curve | Operator 5 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_low_curve |
-| 1470 | op5.level_velocity | Operator 5 | -7 | 7 | 0 | yes | -7 to 7 | none | No | Measured table at 17 velocities, fractional velocities between |
+| 1463 | op5.eg_time_key_follow | Operator 5 | 0 | 7 | 0 | yes | 0 to 7 | operators | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
+| 1464 | op5.level | Operator 5 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | Carrier curve |
+| 1465 | op5.scaling_break | Operator 5 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | operators | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
+| 1466 | op5.scaling_low_depth | Operator 5 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, below it |
+| 1467 | op5.scaling_high_depth | Operator 5 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, above it |
+| 1468 | op5.scaling_low_curve | Operator 5 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
+| 1469 | op5.scaling_high_curve | Operator 5 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_low_curve |
+| 1470 | op5.level_velocity | Operator 5 | -7 | 7 | 0 | yes | -7 to 7 | operators | No | Measured table at 17 velocities, fractional velocities between |
 | 1471 | op5.lfo_pitch_offset | Operator 5 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's pitch depth: 0, 10, 20, 33, 56, 96, 160, 256 steps (measured at depths 30 and 99) |
 | 1472 | op5.lfo_amp_offset | Operator 5 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's amplitude loss: 0, 1, 2, 4, 5, 6, 7, 8 eighths (measured at depths 16, 30, 70 and 99) |
 | 1473 | op5.pitch_ctrl_sens | Operator 5 | -7 | 7 | 0 | yes | -7 to 7 | none | No | The operator frequency boxes' share (destination 105, boxN_dst): sens / 7 of 3600 cents a full box, negative down, none at 0 (measured on the reference: 6 points within 1.5 cents) |
@@ -892,12 +891,12 @@ parameter takes a default from a model, so every row says No. See
 | 1537 | op6.slfo_box2 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1538 | op6.slfo_box3 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
 | 1540 | op6.key_on_reset | Operator 6 | 0 | 1 | 1 | yes | 0 off (free-running phase), 1 on (phase 0 at key-on) | none | No | On: phase 0 at key-on |
-| 1541 | op6.mode | Operator 6 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | none | No | Ratio or fixed, as below |
-| 1542 | op6.coarse | Operator 6 | 0 | 31 | 1 | yes | 0 to 31 | none | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
-| 1543 | op6.fine | Operator 6 | 0 | 127 | 0 | yes | 0 to 127 | none | No | As coarse |
-| 1544 | op6.detune | Operator 6 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | none | No | Measured table by key (cents), on 1/1024-octave steps |
+| 1541 | op6.mode | Operator 6 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | operators | No | Ratio or fixed, as below |
+| 1542 | op6.coarse | Operator 6 | 0 | 31 | 1 | yes | 0 to 31 | operators | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
+| 1543 | op6.fine | Operator 6 | 0 | 127 | 0 | yes | 0 to 127 | operators | No | As coarse |
+| 1544 | op6.detune | Operator 6 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | operators | No | Measured table by key (cents), on 1/1024-octave steps |
 | 1545 | op6.fixed_key_follow | Operator 6 | 0 | 99 | 0 | yes | 0 to 99 | none | No | Fixed-mode operators: measured cents a key about key 60, on the grid |
-| 1546 | op6.pitch_velocity | Operator 6 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | none | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
+| 1546 | op6.pitch_velocity | Operator 6 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | operators | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
 | 1547 | op6.form | Operator 6 | 0 | 6 | 0 | yes | 0 sine, 1 all harmonics 1, 2 all harmonics 2, 3 odd harmonics 1, 4 odd harmonics 2, 5 resonant 1, 6 resonant 2 | none | No | Sine |
 | 1548 | op6.spread | Operator 6 | 0 | 7 | 0 | yes | 0 to 7 | none | No | A table per form and spread |
 | 1549 | op6.formant | Operator 6 | 0 | 99 | 0 | yes | 0 to 99 | none | No | The centre harmonic formant + 1 |
@@ -905,23 +904,23 @@ parameter takes a default from a model, so every row says No. See
 | 1551 | op6.pitch_eg_level_attack | Operator 6 | -50 | 50 | 0 | yes | pitch envelope level, -50 to 50 | none | No | As pitch_eg_level_initial |
 | 1552 | op6.pitch_eg_time_attack | Operator 6 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | A constant rate in cents/ms, measured table |
 | 1553 | op6.pitch_eg_time_decay | Operator 6 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As pitch_eg_time_attack |
-| 1554 | op6.eg_level_attack | Operator 6 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
-| 1555 | op6.eg_level_decay1 | Operator 6 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1556 | op6.eg_level_decay2 | Operator 6 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1557 | op6.eg_level_release | Operator 6 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1558 | op6.eg_time_attack | Operator 6 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted rate table |
-| 1559 | op6.eg_time_decay1 | Operator 6 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table, straight in dB |
-| 1560 | op6.eg_time_decay2 | Operator 6 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
-| 1561 | op6.eg_time_release | Operator 6 | 0 | 99 | 40 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
+| 1554 | op6.eg_level_attack | Operator 6 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
+| 1555 | op6.eg_level_decay1 | Operator 6 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1556 | op6.eg_level_decay2 | Operator 6 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1557 | op6.eg_level_release | Operator 6 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1558 | op6.eg_time_attack | Operator 6 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted rate table |
+| 1559 | op6.eg_time_decay1 | Operator 6 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted time table, straight in dB |
+| 1560 | op6.eg_time_decay2 | Operator 6 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
+| 1561 | op6.eg_time_release | Operator 6 | 0 | 99 | 40 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
 | 1562 | op6.eg_time_hold | Operator 6 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table |
-| 1563 | op6.eg_time_key_follow | Operator 6 | 0 | 7 | 0 | yes | 0 to 7 | none | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
-| 1564 | op6.level | Operator 6 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | Carrier curve |
-| 1565 | op6.scaling_break | Operator 6 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | none | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
-| 1566 | op6.scaling_low_depth | Operator 6 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, below it |
-| 1567 | op6.scaling_high_depth | Operator 6 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, above it |
-| 1568 | op6.scaling_low_curve | Operator 6 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
-| 1569 | op6.scaling_high_curve | Operator 6 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_low_curve |
-| 1570 | op6.level_velocity | Operator 6 | -7 | 7 | 0 | yes | -7 to 7 | none | No | Measured table at 17 velocities, fractional velocities between |
+| 1563 | op6.eg_time_key_follow | Operator 6 | 0 | 7 | 0 | yes | 0 to 7 | operators | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
+| 1564 | op6.level | Operator 6 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | Carrier curve |
+| 1565 | op6.scaling_break | Operator 6 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | operators | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
+| 1566 | op6.scaling_low_depth | Operator 6 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, below it |
+| 1567 | op6.scaling_high_depth | Operator 6 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, above it |
+| 1568 | op6.scaling_low_curve | Operator 6 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
+| 1569 | op6.scaling_high_curve | Operator 6 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_low_curve |
+| 1570 | op6.level_velocity | Operator 6 | -7 | 7 | 0 | yes | -7 to 7 | operators | No | Measured table at 17 velocities, fractional velocities between |
 | 1571 | op6.lfo_pitch_offset | Operator 6 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's pitch depth: 0, 10, 20, 33, 56, 96, 160, 256 steps (measured at depths 30 and 99) |
 | 1572 | op6.lfo_amp_offset | Operator 6 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's amplitude loss: 0, 1, 2, 4, 5, 6, 7, 8 eighths (measured at depths 16, 30, 70 and 99) |
 | 1573 | op6.pitch_ctrl_sens | Operator 6 | -7 | 7 | 0 | yes | -7 to 7 | none | No | The operator frequency boxes' share (destination 105, boxN_dst): sens / 7 of 3600 cents a full box, negative down, none at 0 (measured on the reference: 6 points within 1.5 cents) |
@@ -969,12 +968,12 @@ parameter takes a default from a model, so every row says No. See
 | 1637 | op7.slfo_box2 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1638 | op7.slfo_box3 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
 | 1640 | op7.key_on_reset | Operator 7 | 0 | 1 | 1 | yes | 0 off (free-running phase), 1 on (phase 0 at key-on) | none | No | On: phase 0 at key-on |
-| 1641 | op7.mode | Operator 7 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | none | No | Ratio or fixed, as below |
-| 1642 | op7.coarse | Operator 7 | 0 | 31 | 1 | yes | 0 to 31 | none | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
-| 1643 | op7.fine | Operator 7 | 0 | 127 | 0 | yes | 0 to 127 | none | No | As coarse |
-| 1644 | op7.detune | Operator 7 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | none | No | Measured table by key (cents), on 1/1024-octave steps |
+| 1641 | op7.mode | Operator 7 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | operators | No | Ratio or fixed, as below |
+| 1642 | op7.coarse | Operator 7 | 0 | 31 | 1 | yes | 0 to 31 | operators | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
+| 1643 | op7.fine | Operator 7 | 0 | 127 | 0 | yes | 0 to 127 | operators | No | As coarse |
+| 1644 | op7.detune | Operator 7 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | operators | No | Measured table by key (cents), on 1/1024-octave steps |
 | 1645 | op7.fixed_key_follow | Operator 7 | 0 | 99 | 0 | yes | 0 to 99 | none | No | Fixed-mode operators: measured cents a key about key 60, on the grid |
-| 1646 | op7.pitch_velocity | Operator 7 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | none | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
+| 1646 | op7.pitch_velocity | Operator 7 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | operators | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
 | 1647 | op7.form | Operator 7 | 0 | 6 | 0 | yes | 0 sine, 1 all harmonics 1, 2 all harmonics 2, 3 odd harmonics 1, 4 odd harmonics 2, 5 resonant 1, 6 resonant 2 | none | No | Sine |
 | 1648 | op7.spread | Operator 7 | 0 | 7 | 0 | yes | 0 to 7 | none | No | A table per form and spread |
 | 1649 | op7.formant | Operator 7 | 0 | 99 | 0 | yes | 0 to 99 | none | No | The centre harmonic formant + 1 |
@@ -982,23 +981,23 @@ parameter takes a default from a model, so every row says No. See
 | 1651 | op7.pitch_eg_level_attack | Operator 7 | -50 | 50 | 0 | yes | pitch envelope level, -50 to 50 | none | No | As pitch_eg_level_initial |
 | 1652 | op7.pitch_eg_time_attack | Operator 7 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | A constant rate in cents/ms, measured table |
 | 1653 | op7.pitch_eg_time_decay | Operator 7 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As pitch_eg_time_attack |
-| 1654 | op7.eg_level_attack | Operator 7 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
-| 1655 | op7.eg_level_decay1 | Operator 7 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1656 | op7.eg_level_decay2 | Operator 7 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1657 | op7.eg_level_release | Operator 7 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1658 | op7.eg_time_attack | Operator 7 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted rate table |
-| 1659 | op7.eg_time_decay1 | Operator 7 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table, straight in dB |
-| 1660 | op7.eg_time_decay2 | Operator 7 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
-| 1661 | op7.eg_time_release | Operator 7 | 0 | 99 | 40 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
+| 1654 | op7.eg_level_attack | Operator 7 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
+| 1655 | op7.eg_level_decay1 | Operator 7 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1656 | op7.eg_level_decay2 | Operator 7 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1657 | op7.eg_level_release | Operator 7 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1658 | op7.eg_time_attack | Operator 7 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted rate table |
+| 1659 | op7.eg_time_decay1 | Operator 7 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted time table, straight in dB |
+| 1660 | op7.eg_time_decay2 | Operator 7 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
+| 1661 | op7.eg_time_release | Operator 7 | 0 | 99 | 40 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
 | 1662 | op7.eg_time_hold | Operator 7 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table |
-| 1663 | op7.eg_time_key_follow | Operator 7 | 0 | 7 | 0 | yes | 0 to 7 | none | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
-| 1664 | op7.level | Operator 7 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | Carrier curve |
-| 1665 | op7.scaling_break | Operator 7 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | none | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
-| 1666 | op7.scaling_low_depth | Operator 7 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, below it |
-| 1667 | op7.scaling_high_depth | Operator 7 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, above it |
-| 1668 | op7.scaling_low_curve | Operator 7 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
-| 1669 | op7.scaling_high_curve | Operator 7 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_low_curve |
-| 1670 | op7.level_velocity | Operator 7 | -7 | 7 | 0 | yes | -7 to 7 | none | No | Measured table at 17 velocities, fractional velocities between |
+| 1663 | op7.eg_time_key_follow | Operator 7 | 0 | 7 | 0 | yes | 0 to 7 | operators | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
+| 1664 | op7.level | Operator 7 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | Carrier curve |
+| 1665 | op7.scaling_break | Operator 7 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | operators | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
+| 1666 | op7.scaling_low_depth | Operator 7 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, below it |
+| 1667 | op7.scaling_high_depth | Operator 7 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, above it |
+| 1668 | op7.scaling_low_curve | Operator 7 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
+| 1669 | op7.scaling_high_curve | Operator 7 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_low_curve |
+| 1670 | op7.level_velocity | Operator 7 | -7 | 7 | 0 | yes | -7 to 7 | operators | No | Measured table at 17 velocities, fractional velocities between |
 | 1671 | op7.lfo_pitch_offset | Operator 7 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's pitch depth: 0, 10, 20, 33, 56, 96, 160, 256 steps (measured at depths 30 and 99) |
 | 1672 | op7.lfo_amp_offset | Operator 7 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's amplitude loss: 0, 1, 2, 4, 5, 6, 7, 8 eighths (measured at depths 16, 30, 70 and 99) |
 | 1673 | op7.pitch_ctrl_sens | Operator 7 | -7 | 7 | 0 | yes | -7 to 7 | none | No | The operator frequency boxes' share (destination 105, boxN_dst): sens / 7 of 3600 cents a full box, negative down, none at 0 (measured on the reference: 6 points within 1.5 cents) |
@@ -1046,12 +1045,12 @@ parameter takes a default from a model, so every row says No. See
 | 1737 | op8.slfo_box2 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1738 | op8.slfo_box3 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
 | 1740 | op8.key_on_reset | Operator 8 | 0 | 1 | 1 | yes | 0 off (free-running phase), 1 on (phase 0 at key-on) | none | No | On: phase 0 at key-on |
-| 1741 | op8.mode | Operator 8 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | none | No | Ratio or fixed, as below |
-| 1742 | op8.coarse | Operator 8 | 0 | 31 | 1 | yes | 0 to 31 | none | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
-| 1743 | op8.fine | Operator 8 | 0 | 127 | 0 | yes | 0 to 127 | none | No | As coarse |
-| 1744 | op8.detune | Operator 8 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | none | No | Measured table by key (cents), on 1/1024-octave steps |
+| 1741 | op8.mode | Operator 8 | 0 | 1 | 0 | yes | 0 ratio, 1 fixed | operators | No | Ratio or fixed, as below |
+| 1742 | op8.coarse | Operator 8 | 0 | 31 | 1 | yes | 0 to 31 | operators | No | The pitch grid of 1/2048 octave: keys rounded up to the 1/1024-octave grid from A, ratios to their nearest 1/1024-octave step (coarse 0-31 and fine 0-99 measured tables, fine 100 and above carries; past coarse 31 0.5, then a fixed ratio), fixed frequencies on 1/128-octave steps from A4's step (440.169 Hz), held at 22.04 kHz |
+| 1743 | op8.fine | Operator 8 | 0 | 127 | 0 | yes | 0 to 127 | operators | No | As coarse |
+| 1744 | op8.detune | Operator 8 | -15 | 15 | 0 | yes | -15 to 15: a measured table by key, in cents | operators | No | Measured table by key (cents), on 1/1024-octave steps |
 | 1745 | op8.fixed_key_follow | Operator 8 | 0 | 99 | 0 | yes | 0 to 99 | none | No | Fixed-mode operators: measured cents a key about key 60, on the grid |
-| 1746 | op8.pitch_velocity | Operator 8 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | none | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
+| 1746 | op8.pitch_velocity | Operator 8 | -7 | 7 | 0 | yes | sensitivity, -7 to 7 | operators | No | Fixed-mode operators: the measured cents at velocity 127, straight in velocity from 64 (4 and 6 halfway, unmeasured) |
 | 1747 | op8.form | Operator 8 | 0 | 6 | 0 | yes | 0 sine, 1 all harmonics 1, 2 all harmonics 2, 3 odd harmonics 1, 4 odd harmonics 2, 5 resonant 1, 6 resonant 2 | none | No | Sine |
 | 1748 | op8.spread | Operator 8 | 0 | 7 | 0 | yes | 0 to 7 | none | No | A table per form and spread |
 | 1749 | op8.formant | Operator 8 | 0 | 99 | 0 | yes | 0 to 99 | none | No | The centre harmonic formant + 1 |
@@ -1059,23 +1058,23 @@ parameter takes a default from a model, so every row says No. See
 | 1751 | op8.pitch_eg_level_attack | Operator 8 | -50 | 50 | 0 | yes | pitch envelope level, -50 to 50 | none | No | As pitch_eg_level_initial |
 | 1752 | op8.pitch_eg_time_attack | Operator 8 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | A constant rate in cents/ms, measured table |
 | 1753 | op8.pitch_eg_time_decay | Operator 8 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As pitch_eg_time_attack |
-| 1754 | op8.eg_level_attack | Operator 8 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
-| 1755 | op8.eg_level_decay1 | Operator 8 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1756 | op8.eg_level_decay2 | Operator 8 | 0 | 99 | 99 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1757 | op8.eg_level_release | Operator 8 | 0 | 99 | 0 | yes | level 0 to 99 | none | No | As eg_level_attack |
-| 1758 | op8.eg_time_attack | Operator 8 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted rate table |
-| 1759 | op8.eg_time_decay1 | Operator 8 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table, straight in dB |
-| 1760 | op8.eg_time_decay2 | Operator 8 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
-| 1761 | op8.eg_time_release | Operator 8 | 0 | 99 | 40 | yes | time value 0 to 99 | none | No | As eg_time_decay1 |
+| 1754 | op8.eg_level_attack | Operator 8 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | Carrier curve (from 20 up in steps of two) and modulator curve (0.75 dB a step, in steps of two) |
+| 1755 | op8.eg_level_decay1 | Operator 8 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1756 | op8.eg_level_decay2 | Operator 8 | 0 | 99 | 99 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1757 | op8.eg_level_release | Operator 8 | 0 | 99 | 0 | yes | level 0 to 99 | operators | No | As eg_level_attack |
+| 1758 | op8.eg_time_attack | Operator 8 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted rate table |
+| 1759 | op8.eg_time_decay1 | Operator 8 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | Fitted time table, straight in dB |
+| 1760 | op8.eg_time_decay2 | Operator 8 | 0 | 99 | 0 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
+| 1761 | op8.eg_time_release | Operator 8 | 0 | 99 | 40 | yes | time value 0 to 99 | operators | No | As eg_time_decay1 |
 | 1762 | op8.eg_time_hold | Operator 8 | 0 | 99 | 0 | yes | time value 0 to 99 | none | No | Fitted time table |
-| 1763 | op8.eg_time_key_follow | Operator 8 | 0 | 7 | 0 | yes | 0 to 7 | none | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
-| 1764 | op8.level | Operator 8 | 0 | 99 | 85 | yes | level 0 to 99 | none | No | Carrier curve |
-| 1765 | op8.scaling_break | Operator 8 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | none | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
-| 1766 | op8.scaling_low_depth | Operator 8 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, below it |
-| 1767 | op8.scaling_high_depth | Operator 8 | 0 | 99 | 0 | yes | 0 to 99 | none | No | As opN.scaling_break, above it |
-| 1768 | op8.scaling_low_curve | Operator 8 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
-| 1769 | op8.scaling_high_curve | Operator 8 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | none | No | As opN.scaling_low_curve |
-| 1770 | op8.level_velocity | Operator 8 | -7 | 7 | 0 | yes | -7 to 7 | none | No | Measured table at 17 velocities, fractional velocities between |
+| 1763 | op8.eg_time_key_follow | Operator 8 | 0 | 7 | 0 | yes | 0 to 7 | operators | No | 8 steps a rate doubling, keys in groups of three around keys 64-69, every segment but the hold |
+| 1764 | op8.level | Operator 8 | 0 | 99 | 85 | yes | level 0 to 99 | operators | No | Carrier curve |
+| 1765 | op8.scaling_break | Operator 8 | 0 | 99 | 39 | yes | key 0 to 99 (39 is A-1) | operators | No | Documented, not measured: the six-operator model's level scaling (break point A-1 to C8, keys in groups of three, linear and exponential curves in its 0.7526 dB output level steps), added in dB at note-on at the key after note shift, raising a level to level 99's at most (as the existing profile, also unmeasured) |
+| 1766 | op8.scaling_low_depth | Operator 8 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, below it |
+| 1767 | op8.scaling_high_depth | Operator 8 | 0 | 99 | 0 | yes | 0 to 99 | operators | No | As opN.scaling_break, above it |
+| 1768 | op8.scaling_low_curve | Operator 8 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_break: - linear, - exponential, + exponential, + linear |
+| 1769 | op8.scaling_high_curve | Operator 8 | 0 | 3 | 0 | yes | 0 -linear, 1 -exponential, 2 +exponential, 3 +linear | operators | No | As opN.scaling_low_curve |
+| 1770 | op8.level_velocity | Operator 8 | -7 | 7 | 0 | yes | -7 to 7 | operators | No | Measured table at 17 velocities, fractional velocities between |
 | 1771 | op8.lfo_pitch_offset | Operator 8 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's pitch depth: 0, 10, 20, 33, 56, 96, 160, 256 steps (measured at depths 30 and 99) |
 | 1772 | op8.lfo_amp_offset | Operator 8 | 0 | 7 | 3 | yes | 0 to 7 | none | No | The operator's share of the voice LFO's amplitude loss: 0, 1, 2, 4, 5, 6, 7, 8 eighths (measured at depths 16, 30, 70 and 99) |
 | 1773 | op8.pitch_ctrl_sens | Operator 8 | -7 | 7 | 0 | yes | -7 to 7 | none | No | The operator frequency boxes' share (destination 105, boxN_dst): sens / 7 of 3600 cents a full box, negative down, none at 0 (measured on the reference: 6 points within 1.5 cents) |

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The chosen operator's key scaling and velocity response as two rows of cells: break point, low and high depth, time key follow, low and
+// high curve, level and pitch velocity. The operator is the page's shared selection ("operator"); each cell is an adjust stop. Bound, 64
+// parameters: operator n (0 to 7) at 8 n, then scaling break, low depth, high depth, low curve, high curve, level velocity, pitch velocity,
+// envelope time key follow.
+import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+
+export component Scaling inherits OscairnWidget {
+    in property <[float]> values;
+    in property <[string]> texts;
+    in property <[int]> steps;
+    in property <int> selected: -1;
+    out property <[Stop]> stops: [
+        { x: (root.capw + 0 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling break", kind: "adjust", index: 0 },
+        { x: (root.capw + 1 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling low depth", kind: "adjust", index: 1 },
+        { x: (root.capw + 2 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling high depth", kind: "adjust", index: 2 },
+        { x: (root.capw + 0 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling low curve", kind: "adjust", index: 3 },
+        { x: (root.capw + 1 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Scaling high curve", kind: "adjust", index: 4 },
+        { x: (root.capw + 2 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Level velocity", kind: "adjust", index: 5 },
+        { x: (root.capw + 3 * root.cellw) / root.width, y: 1 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Pitch velocity", kind: "adjust", index: 6 },
+        { x: (root.capw + 3 * root.cellw) / root.width, y: 0 * 0.5, w: root.cellw / root.width, h: 0.5, label: "Time key follow", kind: "adjust", index: 7 }
+    ];
+    callback begin(int);
+    callback set(int, float);
+    callback end(int);
+    callback adjust(int, int);
+    property <int> sel: max(root.selected, 0);
+    // The stops are fixed, the knob's target follows the chosen operator at once.
+    adjust(stop, delta) => {
+        root.begin(root.sel * 8 + stop);
+        root.set(root.sel * 8 + stop, max(0, min(1, root.values[root.sel * 8 + stop] + delta * (root.steps[root.sel * 8 + stop] > 0 ? 1 / root.steps[root.sel * 8 + stop] : 0.01))));
+        root.end(root.sel * 8 + stop);
+    }
+    property <[string]> names: ["Break", "Lo dep", "Hi dep", "Lo crv", "Hi crv", "Lvl vel", "Pch vel", "Time kf"];
+    property <[int]> rowof: [0, 0, 0, 1, 1, 1, 1, 0];
+    property <[int]> colof: [0, 1, 2, 0, 1, 2, 3, 3];
+    property <[string]> caps: ["", ""];
+    property <length> capw: root.caps[0] != "" ? 34px : 0px;
+    property <length> cellh: root.height / 2;
+    property <length> cellw: (root.width - root.capw) / 4;
+    Rectangle { background: Theme.surface; border-radius: Theme.radius; }
+    for r in 2: Text {
+        x: 2px; y: r * root.cellh; width: root.capw - 2px; height: root.cellh;
+        color: Theme.muted; font-size: Theme.small; font-weight: 700; vertical-alignment: center; text: root.caps[r];
+    }
+    for k in 8: Rectangle {
+        x: root.capw + root.colof[k] * root.cellw + 2px; y: root.rowof[k] * root.cellh + 2px;
+        width: root.cellw - 4px; height: root.cellh - 4px;
+        background: Theme.raised;
+        border-width: Theme.hair; border-color: Theme.border;
+        Rectangle { x: 0; y: parent.height - 3px; width: parent.width * root.values[root.sel * 8 + k]; height: 3px; background: Theme.operators[root.sel].with-alpha(0.8); }
+        Text { x: 0; y: 1px; width: parent.width; height: parent.height * 0.42; color: Theme.muted; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; text: root.names[k]; }
+        Text { x: 0; y: parent.height * 0.42; width: parent.width; height: parent.height * 0.5; color: Theme.ink; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: root.texts[root.sel * 8 + k]; }
+    }
+}

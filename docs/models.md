@@ -42,10 +42,10 @@ file the row names.
 | Output bus id | 10000 | `crates/fm-clap/src/shell.rs`, `BUS_ID` |
 | Output bus range | 0 to 8 | `crates/fm-clap/src/ffi.rs`, `params_info` (0 to `PORTS` - 1, `PORTS` 9) |
 | Layout format | `oscairn.layout` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
-| Layout version | 1 | `Layouts/fm.json`, `Layouts/fm-compact.json` |
+| Layout version | 2 | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout pages | `operators`, `voice`, `filter`, `part` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout screen modes | `full`, `compact` | `Layouts/fm.json` (`full`), `Layouts/fm-compact.json` (`compact`) |
-| Layout element kinds | `label`, `list`, `knob`, `switch`, `view` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
+| Layout element kinds | `knob`, `label`, `list`, `selection`, `switch`, `widget` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 
 The output bus is a CLAP parameter (id 10000) but not a sound parameter: it is not in the
 sound format, it is held per sound context (`Slot::bus`) and it appears in a state's `sound`
@@ -55,12 +55,21 @@ line. The sound name is held per sound context (`Main::names`) and appears in a 
 no row in the table.
 
 The layout files are not read by the plugin: they are the host's and the editor's. Their
-`pages` hold `label`, `list`, `knob`, `switch` and `view` elements; a `view` element names
-the FM operator view (`name: fm`), whose fields and indices the plugin reports through
-`oscairn.ui`'s `param_hint` (`crates/fm-clap/src/ffi.rs`, `view_field` and `FM_VIEW`, view
-1): the algorithm and feedback at index 0, and each operator's level, ratio (`coarse`),
-`fine`, `detune`, frequency `mode`, four envelope levels and times and key scaling at the
-operator's number. That mapping is code, not a setting, and no file states it.
+`pages` hold `label`, `list`, `knob`, `switch`, `selection` and `widget` elements. The operators page is
+five `widget` elements sharing one `selection` named `operator` (the operator table chooses it; the selection's own
+buttons are hidden by a rule that is never true), whose files are in `Layouts/widgets/` and which name the parameters they
+draw by id: `operators.slint` (each operator's level, coarse ratio, fine, mode and detune: 40
+parameters), `algorithm.slint` (the algorithm and feedback, ids 30 and 31), `envelopes.slint` (each
+operator's four envelope times and levels and its output level: 72 parameters), `stages.slint` (the chosen operator's
+envelope stages: 64) and `scaling.slint` (its key scaling and velocity: 64), each in the order its file says.
+Each has a `fallback` element (a `list` or a `label`) for a host that does not draw widgets. The
+widgets' parameters are the ones the plugin reports through `oscairn.ui`'s `param_hint`
+(`crates/fm-clap/src/ffi.rs`, `view_field` and `FM_VIEW`, view 1), by their ids; that mapping is
+code, not a setting, and no file states it.
+
+The algorithm widget's table of the 88 routings is made from `fm_core::routing::ROUTINGS` by
+`crates/fm-clap/tests/widget_tables.rs`, which fails when `algorithm.slint` differs from it
+(`FM_WRITE_TABLE=1` rewrites it).
 
 ## Making your own sound
 

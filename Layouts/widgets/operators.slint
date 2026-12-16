@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The FM operators as a table that also chooses the operator (the contract's widget API 1, the page's shared selection "operator"):
+// a row for each of the eight operators, its number in the operator's color, its output level (a bar and the value), coarse ratio,
+// fine, mode and detune, each the plugin's own value text. A touch on a row, or a press on it (the dial, then ENTER), chooses it; a
+// knob turned on a row chooses it and changes its armed value, and a press on the chosen row arms the next of its five.
+// Bound, 40 parameters in this order: operator n (0 to 7) at 5 n, then level, coarse, fine, mode, detune.
+import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+
+export component Operators inherits OscairnWidget {
+    in property <[float]> values;
+    in property <[string]> texts;
+    in property <[int]> steps;
+    in property <int> selected: -1;
+    out property <[Stop]> stops: [
+        { x: 0, y: 0.1111, w: 1, h: 0.1111, label: "Operator 1", kind: "adjust", index: 0 },
+        { x: 0, y: 0.2222, w: 1, h: 0.1111, label: "Operator 2", kind: "adjust", index: 5 },
+        { x: 0, y: 0.3333, w: 1, h: 0.1111, label: "Operator 3", kind: "adjust", index: 10 },
+        { x: 0, y: 0.4444, w: 1, h: 0.1111, label: "Operator 4", kind: "adjust", index: 15 },
+        { x: 0, y: 0.5556, w: 1, h: 0.1111, label: "Operator 5", kind: "adjust", index: 20 },
+        { x: 0, y: 0.6667, w: 1, h: 0.1111, label: "Operator 6", kind: "adjust", index: 25 },
+        { x: 0, y: 0.7778, w: 1, h: 0.1111, label: "Operator 7", kind: "adjust", index: 30 },
+        { x: 0, y: 0.8889, w: 1, h: 0.1111, label: "Operator 8", kind: "adjust", index: 35 }
+    ];
+    callback begin(int);
+    callback set(int, float);
+    callback end(int);
+    callback choose(int);
+    callback adjust(int, int);
+    callback activate(int);
+    property <int> armed: 0;
+    adjust(stop, delta) => {
+        root.choose(stop);
+        root.begin(stop * 5 + root.armed);
+        root.set(stop * 5 + root.armed, max(0, min(1, root.values[stop * 5 + root.armed] + delta * (root.steps[stop * 5 + root.armed] > 0 ? 1 / root.steps[stop * 5 + root.armed] : 0.01))));
+        root.end(stop * 5 + root.armed);
+    }
+    activate(stop) => {
+        if (root.selected == stop) { root.armed = Math.mod(root.armed + 1, 5); }
+        root.choose(stop);
+    }
+    property <[string]> heads: ["Op", "Level", "Crs", "Fine", "Mod", "Det"];
+    property <[float]> colx: [0.0, 0.1, 0.4, 0.56, 0.72, 0.86];
+    property <[float]> colw: [0.1, 0.3, 0.16, 0.16, 0.14, 0.14];
+    property <length> rowh: root.height / 9;
+    Rectangle { background: Theme.surface; border-radius: Theme.radius; }
+    for k in 6: Text {
+        x: root.colx[k] * root.width; y: 0; width: root.colw[k] * root.width; height: root.rowh;
+        color: Theme.muted; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; text: root.heads[k];
+    }
+    // The chosen row's frame, and the armed value's ring.
+    Rectangle { x: 0; y: (root.selected + 1) * root.rowh; width: root.width; height: root.rowh; visible: root.selected >= 0; border-width: Theme.stroke; border-color: Theme.operators[max(root.selected, 0)]; }
+    Rectangle { x: root.colx[root.armed + 1] * root.width; y: (root.selected + 1) * root.rowh + 2px; width: root.colw[root.armed + 1] * root.width; height: root.rowh - 4px; visible: root.selected >= 0; border-width: Theme.hair; border-color: Theme.ink; }
+    for n in 8: Rectangle {
+        y: (n + 1) * root.rowh; width: root.width; height: root.rowh;
+        // Only the bar and the texts read values, each its own row, so a change repaints that cell.
+        Text { x: 0; width: root.colw[0] * root.width; color: Theme.operators[n]; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: n + 1; }
+        Rectangle { x: root.colx[1] * root.width + 2px; y: 2px; width: (root.colw[1] * root.width - 4px) * root.values[n * 5]; height: root.rowh - 4px; background: Theme.operators[n].with-alpha(0.6); }
+        Text { x: root.colx[1] * root.width; width: root.colw[1] * root.width; color: Theme.ink; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: root.texts[n * 5]; }
+        for k in 4: Text { x: root.colx[k + 2] * root.width; width: root.colw[k + 2] * root.width; color: Theme.ink; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; text: root.texts[n * 5 + k + 1]; }
+        TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.choose(n); } } }
+    }
+}
