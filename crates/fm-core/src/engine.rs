@@ -3617,7 +3617,8 @@ fn incs<const L: usize, V: F4<L>>(
         .filter(|&(op, _)| has(u32::from(p.plan.live), op))
     {
         let fixed = has(u32::from(p.fixed), op);
-        let mut m = if fixed { bend } else { common };
+        // (a fixed-mode operator ignores the bend: measured)
+        let mut m = if fixed { zero } else { common };
         if let Some(e) = pt.op.get(op).filter(|_| has(u32::from(p.opeg_on), op)) {
             m = m + V::load4(e);
         }
@@ -6978,13 +6979,11 @@ mod tests {
         );
         let ratio = |e: &Engine, op: usize| f64::from(e.lanes[0].inc[op][0]) / f64::from(e.lanes[0].pt.base[op][0]);
         let want = (f64::from(laws::bend_steps(-8192, 12, -24)) / 2048.0).exp2();
-        for op in 0..2 {
-            assert!(
-                (ratio(&a, op) / want - 1.0).abs() < 1e-4,
-                "operator {op}: {}",
-                ratio(&a, op)
-            );
-        }
+        assert!((ratio(&a, 0) / want - 1.0).abs() < 1e-4, "operator 0: {}", ratio(&a, 0));
+        assert_eq!(
+            a.lanes[0].inc[1], a.lanes[0].pt.base[1],
+            "the fixed-mode operator keeps its frequency"
+        );
         a.render1_events::<Native>(&mut x, &[bend(0, 0)], &mut |_| {});
         assert_eq!(a.lanes[0].inc, b.lanes[0].inc);
     }
