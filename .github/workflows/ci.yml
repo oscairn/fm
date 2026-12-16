@@ -3,6 +3,12 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      cache:
+        description: 'Use the Cargo/Rust build caches (off: every job builds from nothing and saves nothing)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -31,6 +37,16 @@ jobs:
           submodules: true
       - name: Toolchain (pinned by rust-toolchain.toml)
         run: rustup show active-toolchain
+      - name: Cache Cargo
+        if: inputs.cache != false && vars.OSCAIRN_CI_CACHE != 'off'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-ci-build-${{ matrix.name }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'tools/*/Cargo.toml', 'third_party/**/Cargo.toml') }}
       - name: Format
         # (our packages: --all would also take the submodule's)
         run: cargo fmt --check -p fm-core -p fm-clap -p fmbench -p fm-nopanic
@@ -68,5 +84,15 @@ jobs:
           submodules: true
       - name: valgrind
         run: sudo apt-get update && sudo apt-get install -y valgrind
+      - name: Cache Cargo
+        if: inputs.cache != false && vars.OSCAIRN_CI_CACHE != 'off'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            /tmp/cg/target
+          key: cargo-ci-cost-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'tools/*/Cargo.toml', 'third_party/**/Cargo.toml') }}
       - name: Instructions a voice-block against the gates and the baseline
         run: sh tools/cost/cg.sh "$PWD" /tmp/cg check

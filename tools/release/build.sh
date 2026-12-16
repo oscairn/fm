@@ -4,7 +4,8 @@
 #
 #   build.sh <platform> <outdir>      e.g. build.sh macos-arm64 dist
 #
-# Writes <outdir>/<NAME>-<platform>.clap; the cargo target dir goes under <outdir>/build-<platform>.
+# Writes <outdir>/<NAME>-<platform>.clap; the cargo target dir goes under <outdir>/build-<platform>
+# (or $CARGO_TARGET_DIR when set, without cleaning it first, so CI can cache the target dir).
 # Must run on a machine of the platform's OS (each release job runs on its own runner).
 set -eu
 cd "$(dirname "$0")/../.."
@@ -26,8 +27,12 @@ case $os in MINGW*|MSYS*|CYGWIN*) os=Windows ;; esac
     exit 1; }
 
 mkdir -p "$out"
-build=$out/build-$platform
-rm -rf "$build"
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+  build=$CARGO_TARGET_DIR
+else
+  build=$out/build-$platform
+  rm -rf "$build"
+fi
 cargo build --locked --release -p "$CARGO_PACKAGE" --target-dir "$build"
 case $want in
   Darwin) lib=lib$CARGO_LIB.dylib ;;
