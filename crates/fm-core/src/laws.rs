@@ -300,6 +300,53 @@ pub fn pitch_key_follow_cents(v: i32, key: i32, centre: i32) -> f64 {
     (f64::from(pct) - 100.0) * (f64::from(key.clamp(-256, 383)) - f64::from(centre.clamp(0, 127)))
 }
 
+/// Micro tuning scales 1-5 (pure major, pure minor, Werckmeister, Kirnberger, Valloti and Young) with
+/// root C: cents off equal temperament for each pitch class, the A kept at 0 (measured, within 1 cent;
+/// a root turns the table, the A still stays).
+const TUNING: [[f64; 12]; 5] = [
+    [15.7, -13.1, 19.4, 31.4, 2.6, 13.8, -14.9, 17.4, -11.1, 0.0, 33.6, 4.5],
+    [15.6, 49.0, 19.4, 31.5, 2.5, 13.5, 47.1, 17.3, 29.2, 0.0, 33.6, 4.3],
+    [11.5, 1.5, 3.8, 5.8, 1.8, 9.8, -0.2, 7.9, 3.8, 0.0, 7.9, 3.8],
+    [10.5, 0.5, 3.8, 4.6, -4.0, 8.3, -0.1, 6.7, 2.7, 0.0, 6.8, -2.1],
+    [5.8, -0.2, 1.9, 3.9, -0.9, 7.5, -2.1, 4.9, 1.6, 0.0, 5.8, -4.0],
+];
+
+/// Scale 9 (Indian): cents off equal temperament for each pitch class, the same at every root.
+const TUNING_INDIAN: [f64; 12] = [
+    0.0, -99.7, -16.9, -116.6, -58.6, 33.8, -65.8, -14.5, -114.8, -28.7, -128.9, -25.8,
+];
+
+/// Scales 10-12 (Arabic 1-3): the pitch classes (from the root) a quarter tone flat.
+const TUNING_ARABIC: [&[usize]; 3] = [&[6, 11], &[4, 11], &[6]];
+
+/// Micro tuning (the part's scale 0-212, root 0-11) at a key (note shift added): cents off the key's
+/// pitch. Scales 1-5 and 10-12 keep the A at 0 (so a flat A raises the others); 6 is a quarter tone
+/// up, 7 and 8 spread the keys 50 and 25 cents apart about keys 72 and 64, 9 is root-free; 0 and
+/// the user and library tables (13 and up: not measured, empty ones read 0) are equal temperament.
+pub fn tuning_cents(scale: i32, root: i32, key: i32) -> f64 {
+    let key = key.clamp(-256, 383);
+    let rel = |k: i32| (k - root.clamp(0, 11)).rem_euclid(12) as usize;
+    let anchored = |t: &dyn Fn(usize) -> f64| t(rel(key)) - t(rel(69));
+    match scale {
+        1..=5 => anchored(&|c| {
+            TUNING
+                .get(scale as usize - 1)
+                .and_then(|t| t.get(c))
+                .copied()
+                .unwrap_or(0.0)
+        }),
+        6 => 50.0,
+        7 => 50.0 * f64::from(72 - key),
+        8 => 75.0 * f64::from(64 - key),
+        9 => TUNING_INDIAN.get(key.rem_euclid(12) as usize).copied().unwrap_or(0.0),
+        10..=12 => {
+            let flat = TUNING_ARABIC.get(scale as usize - 10).copied().unwrap_or(&[]);
+            anchored(&|c| if flat.contains(&c) { -50.0 } else { 0.0 })
+        }
+        _ => 0.0,
+    }
+}
+
 /// Random pitch 0-127 with a uniform 32-bit draw: whole steps of 18.75 cents within depth / 4
 /// steps either way, cut towards 0.
 pub fn random_pitch_cents(depth: i32, r: u32) -> f64 {

@@ -94,7 +94,9 @@ pub fn status(p: &Param) -> &'static str {
     } else if n == "pitch_ctrl_sens" || n == "level_ctrl_sens" {
         // M7: the operator frequency boxes' share, the operator level offset boxes' share
         PLAYED
-    } else if starts(&["key_ctrl_set", "tuning_"]) {
+    } else if starts(&["tuning_"]) {
+        PLAYED
+    } else if starts(&["key_ctrl_set"]) {
         "M7 (controllers, tuning)"
     } else if starts(&[
         "pitch_",
