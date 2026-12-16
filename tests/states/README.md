@@ -9,7 +9,7 @@ packages repository's state check (`oscairn-plugin-check --state-from`) can use 
 
 ## Versions covered
 
-0.6.0 to 0.6.6, every 0.6.x published in the packages repository. Versions before 0.6.0 were a
+0.6.0 to 0.6.7, every 0.6.x published in the packages repository. Versions before 0.6.0 were a
 different plugin under another id and are not covered. The saved text (`fm-state 1`, with
 `fm-sound/1` sounds) has not changed since 0.6.0: the state and sound code is the same in all of
 them, so each version's files are identical text. They are kept per version anyway, so a later
