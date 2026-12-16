@@ -524,6 +524,17 @@ its second-level latency (to be timed: `fmbench time`, case "eight mixed forms")
 with the binary's layout (an unrelated change to fmbench moved them from 81, 41, 67, 110); aligning
 each table to a cache line made them worse, and was not kept.
 
+The layout is now pinned instead of padded (#9). The hot read-only tables are one block aligned
+to the cache's way (`tables::BLOCK`: the sine, the forms, and the sound LFO's amplitude bend and
+the filter's cutoff and least-Q laws, which sat after the controller curve table and moved with its
+size), and the engine is aligned to the way as a whole with its fields in written order and the voice
+budget's state, which rendering never touches, last. The curve table's and the budget's padding
+are gone. Builds with 100 bytes or a page of read-only data added, or 100 bytes or a page of
+budget state, read the same misses at every case of the gate (the shared hosted case moved from
+39.7 to 44.9 with the read-only data alone before). The shared hosted case reads 58.0 first-level
+misses a voice-block against 40.3 before, a fixed layout (the harness's own buffers and the plugin
+instance stay where the allocator puts them; they did not move in these builds).
+
 A lane cost the same with one voice as with four (routing 12: one voice alone 72,948 a
 voice-block, two 37,110, against 18,910 a voice at 32), and the device shows it too: section 3.3.
 

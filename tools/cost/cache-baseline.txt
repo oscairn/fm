@@ -12,16 +12,24 @@
 # Since M5 the engine writes a right channel too (512 bytes, 8 lines a block) and a lane holds its filter and
 # pan state (364 bytes): the sines read 19.6, 3.4, 2.5 and 3.7 first-level misses (11.0, 1.3, 1.2 and 2.8
 # before); the mixed forms' figures stay.
-cache-1 19.6 1.2
-cache-8 3.4 0.2
-cache-25 2.5 0.1
-cache-64 3.7 0.0
-cache-mixed-1 102.0 5.2
-cache-mixed-8 83.9 0.7
-cache-mixed-25 96.7 0.2
-cache-mixed-64 142.4 0.1
+cache-1 2.4 2.0
+cache-8 0.4 0.3
+cache-25 0.7 0.1
+cache-64 2.8 0.0
+cache-mixed-1 56.7 6.2
+cache-mixed-8 44.1 0.8
+cache-mixed-25 63.6 0.3
+cache-mixed-64 86.9 0.1
 # The plugin's shared case (fmhost 3 64 shared: five sounds prepared, one voice in each of three), a
 # voice-block: the data a block touches, which counts on the device, where the plugin's worker shares the
 # second level with many others. 62.7 first-level misses before the lane bits and the shell's limits
 # and bus map stopped reading every lane and slot each block.
-cache-hosted-shared 40.3 0.3
+cache-hosted-shared 58.0 0.3
+# The layout is pinned, not padded: every table the block path reads (the sine, the forms, and the
+# amplitude bend, cutoff and least-Q laws: tables::BLOCK) is one block aligned to the first-level
+# cache's way, and the engine is aligned to it with the voice budget's cold state last (engine.rs).
+# Three builds that differ by 100 bytes or a page of read-only data, or 100 bytes of budget state,
+# read these figures to the digit at every case (before: the shared hosted case read 39.7, 41.8 and
+# 44.9 with 0, 100 and 4100 bytes of read-only data added, and padding held the curve table and the
+# budget to whole ways). The hosted case's figure is higher than the 40.3 before (a fixed layout, not a
+# lucky one); the mixed cases' are lower.

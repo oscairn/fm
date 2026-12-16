@@ -77,7 +77,11 @@ fn lerp(x: &[f32], y: &[f32], v: f32) -> f32 {
 /// The cutoff, Hz, at cutoff value 0-1023 (fractions between): the existing profile's measured
 /// table (every value within 10 of a measured one), straight in Hz between its measured points.
 pub fn cutoff_hz(value: f32) -> f32 {
-    lerp(&CUTOFF_X, &CUTOFF_HZ, value)
+    lerp(
+        &crate::tables::BLOCK.laws.cutoff_x,
+        &crate::tables::BLOCK.laws.cutoff_hz,
+        value,
+    )
 }
 
 /// The highest cutoff the filter plays (F = 1 at 44.1 kHz).
@@ -86,7 +90,12 @@ pub const MAX_HZ: f32 = 7350.21;
 /// The most damping (1 / Q) the filter allows at cutoff `fc` Hz: the reference raises its least Q
 /// from 3.57 kHz to 1 at the top (measured).
 pub fn max_damping(fc: f32) -> f32 {
-    1.0 / lerp(&MIN_Q_HZ, &MIN_Q, fc).max(0.5)
+    1.0 / lerp(
+        &crate::tables::BLOCK.laws.min_q_hz,
+        &crate::tables::BLOCK.laws.min_q,
+        fc,
+    )
+    .max(0.5)
 }
 
 /// Resonance 0-127 as a Q: 0.5 × 2^(r / 16) (confirmed to 0.01 at 16-127 on the high-pass).
@@ -702,7 +711,7 @@ impl Rate {
         let f = two_sin_pi(fc * V::splat(self.inv));
         let mut d = damping.min(V::splat(2.0));
         // the least Q rises from 3.06 kHz
-        if fc.store().iter().any(|&x| x > MIN_Q_HZ[0]) {
+        if fc.store().iter().any(|&x| x > crate::tables::BLOCK.laws.min_q_hz[0]) {
             d = lanes(d, fc, |d, fc| d.min(max_damping(fc)));
         }
         if self.slow {
@@ -1217,7 +1226,7 @@ impl Voices {
 
 // the cutoff's measured points (value, Hz)
 #[rustfmt::skip]
-const CUTOFF_X: [f32; 193] = [
+pub(crate) const CUTOFF_X: [f32; 193] = [
     0., 8., 16., 24., 32., 40., 48., 56., 64., 72., 84., 88., 96., 104., 112., 120., 128., 136.,
     144., 152., 160., 168., 176., 185., 194., 195., 197., 200., 201., 202., 203., 204., 205., 210.,
     216., 224., 232., 240., 248., 256., 264., 272., 280., 288., 299., 300., 301., 302., 303., 304.,
@@ -1232,7 +1241,7 @@ const CUTOFF_X: [f32; 193] = [
     858., 862., 866., 870., 876., 884., 886., 892., 904., 911., 912., 916., 920., 924., 1023.,
 ];
 #[rustfmt::skip]
-const CUTOFF_HZ: [f32; 193] = [
+pub(crate) const CUTOFF_HZ: [f32; 193] = [
     14.328, 15.7428, 17.0835, 18.3441, 19.5361, 20.6628, 21.7248, 22.7392, 23.6949, 24.5854,
     25.8529, 26.2711, 27.0593, 29.1189, 31.9587, 34.6188, 37.1043, 39.4519, 41.6439, 43.7431,
     45.7397, 47.6313, 49.4371, 51.3607, 53.2351, 53.4137, 53.8226, 54.3962, 54.5998, 54.7878,
@@ -1256,7 +1265,7 @@ const CUTOFF_HZ: [f32; 193] = [
 ];
 // the least Q by cutoff (Hz)
 #[rustfmt::skip]
-const MIN_Q_HZ: [f32; 65] = [
+pub(crate) const MIN_Q_HZ: [f32; 65] = [
     3064.09, 3182.28, 3296.35, 3377.21, 3390.84, 3404.05, 3417.71, 3431.34, 3443.24, 3456.89,
     3470.11, 3483.78, 3496.15, 3509.37, 3521.28, 3534.52, 3569.42, 3620.69, 3668.48, 3719.86,
     3817.46, 3914.38, 4008.82, 4099.91, 4191.18, 4283.53, 4372.5, 4458.06, 4544.7, 4630.62,
@@ -1266,7 +1275,7 @@ const MIN_Q_HZ: [f32; 65] = [
     6967.33, 7087.45, 7201.27, 7319.56, 7350.21,
 ];
 #[rustfmt::skip]
-const MIN_Q: [f32; 65] = [
+pub(crate) const MIN_Q: [f32; 65] = [
     0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5021,
     0.5054, 0.509, 0.5161, 0.5233, 0.5305, 0.5376, 0.545, 0.5526, 0.5601, 0.5675, 0.5752, 0.583,
     0.5909, 0.5988, 0.6068, 0.6149, 0.6232, 0.6315, 0.64, 0.6487, 0.6573, 0.6661, 0.6748, 0.6837,
