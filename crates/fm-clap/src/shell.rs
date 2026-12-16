@@ -270,14 +270,17 @@ pub struct Plugin {
     pub active: AtomicBool,
     loading: AtomicBool,
     in_audio: AtomicBool,
+    /// Set by the main thread when `model_swap` holds a new model; avoids touching `model_swap`
+    /// on the audio thread's hot path when no model switch is pending.
+    model_dirty: AtomicBool,
+    main: UnsafeCell<Main>,
+    audio: UnsafeCell<Audio>,
     /// Loaded model index and listed model count (readable from either thread).
     model_index: AtomicU32,
     model_count: AtomicU32,
     /// Requested model index from `process` or `flush` (`NO_MODEL` when none).
     want_model: AtomicU32,
-    model_swap: ModelSwap,
-    main: UnsafeCell<Main>,
-    audio: UnsafeCell<Audio>,
+    model_swap: Box<ModelSwap>,
 }
 
 // the cells are reached as the module's comment says
@@ -318,10 +321,7 @@ impl Plugin {
             active: AtomicBool::new(false),
             loading: AtomicBool::new(false),
             in_audio: AtomicBool::new(false),
-            model_index: AtomicU32::new(0),
-            model_count: AtomicU32::new(1),
-            want_model: AtomicU32::new(NO_MODEL),
-            model_swap: ModelSwap::new(),
+            model_dirty: AtomicBool::new(false),
             main: UnsafeCell::new(Main {
                 prepared: core::array::from_fn(|i| i == 0),
                 names: core::array::from_fn(|i| if i == 0 { "Default".into() } else { String::new() }),
@@ -366,6 +366,10 @@ impl Plugin {
                 prepares: 0,
                 model_read_slot: 2,
             }),
+            model_index: AtomicU32::new(0),
+            model_count: AtomicU32::new(1),
+            want_model: AtomicU32::new(NO_MODEL),
+            model_swap: Box::new(ModelSwap::new()),
         })
     }
 
@@ -421,6 +425,7 @@ impl Plugin {
         let prepared = m.prepared;
         let model_data = m.model_data;
         self.model_swap.clear_dirty();
+        self.model_dirty.store(false, Release);
         self.exclusive(|a| {
             a.engine = Engine::new(rate);
             a.engine.set_model(model_data);
@@ -521,11 +526,16 @@ impl Plugin {
             unsafe { *cell.get() = model };
             let prev = self.model_swap.ready.swap((m.model_write_slot as u8) | 0x80, AcqRel);
             m.model_write_slot = usize::from(prev & 0x03);
+            self.model_dirty.store(true, Release);
         }
     }
 
     /// Audio thread: take any model published by the main thread before processing the block.
     fn take_model(&self, a: &mut Audio) {
+        if !self.model_dirty.load(Acquire) {
+            return;
+        }
+        self.model_dirty.store(false, Relaxed);
         if self.model_swap.ready.load(Acquire) & 0x80 != 0 {
             let prev = self.model_swap.ready.swap(a.model_read_slot, AcqRel);
             a.model_read_slot = prev & 0x03;
@@ -581,6 +591,7 @@ impl Plugin {
             self.publish_model(lm.model);
         } else {
             self.model_swap.clear_dirty();
+            self.model_dirty.store(false, Release);
             self.exclusive(|a| a.engine.set_model(lm.model));
         }
         Ok(())
@@ -801,6 +812,7 @@ impl Plugin {
         self.model_index.store(target_idx as u32, Relaxed);
         self.want_model.store(NO_MODEL, Relaxed);
         self.model_swap.clear_dirty();
+        self.model_dirty.store(false, Release);
         self.exclusive(|a| {
             // queued selections are dropped with their pins (the slots' counts are set below)
             self.tail.store(self.head.load(Acquire), Release);

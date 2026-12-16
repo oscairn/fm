@@ -188,10 +188,6 @@ pub struct Prepared {
     /// Per operator, log2 of its gain at envelope level 99 and velocity sensitivity 0, less HEAD.
     full: [f32; OPS],
     level_velocity: [i8; OPS],
-    /// Model-derived envelope and velocity scaling constants.
-    attack_over: f32,
-    attack_start: f32,
-    velocity_scale: f32,
     /// Level scaling's raw values (break point, low and high depths, low and high curves), the
     /// operators it acts on, and the most it may raise each level (log2: up to level 99's).
     scaling: [[u8; 5]; OPS],
@@ -309,6 +305,10 @@ pub struct Prepared {
     /// sensitivity / 7 (ratio-mode live operators).
     op_pitch_box: bool,
     op_sens: [f32; OPS],
+    /// Model-derived envelope and velocity scaling constants (cold: read at note-on / segment enter).
+    attack_over: f32,
+    attack_start: f32,
+    velocity_scale: f32,
 }
 
 /// The box destinations the sound is prepared again for.
@@ -455,9 +455,6 @@ impl Prepared {
             fbk: 0.0,
             full: [0.0; OPS],
             level_velocity: [0; OPS],
-            attack_over: (model.attack_over_db * DPD) as f32,
-            attack_start: (model.attack_start_db * DPD) as f32,
-            velocity_scale: model.velocity_scale as f32,
             scaling: [[0; 5]; OPS],
             scaling_on: 0,
             cap: [0.0; OPS],
@@ -557,6 +554,9 @@ impl Prepared {
             kern_box: false,
             op_pitch_box: false,
             op_sens: [0.0; OPS],
+            attack_over: (model.attack_over_db * DPD) as f32,
+            attack_start: (model.attack_start_db * DPD) as f32,
+            velocity_scale: model.velocity_scale as f32,
             delay_ms: laws::key_on_delay_ms(i32::from(s.get(Common::KeyOnDelay as usize))) as f32,
         };
         let carrier_gain_db =
@@ -1588,11 +1588,11 @@ pub struct Engine {
     /// (from the block's start); the first `delayed_n` are in use.
     delayed: [(u8, Held, u32); DELAYED],
     delayed_n: usize,
-    /// Active instrument model, applied whenever sounds are prepared.
-    model: Model,
-    /// Latched `Prepared` snapshots for lanes whose voices started under an earlier model.
-    latched: [Prepared; LATCHED],
     budget: Budget,
+    /// Active instrument model, applied whenever sounds are prepared (cold: after `budget`).
+    model: Model,
+    /// Latched `Prepared` snapshots for lanes whose voices started under an earlier model (cold).
+    latched: [Prepared; LATCHED],
 }
 
 /// What only the voice budget reads, which rendering never touches (one field of the engine, so
@@ -1695,9 +1695,9 @@ impl Engine {
             pan_on: false,
             delayed: [(0, Held::default(), 0); DELAYED],
             delayed_n: 0,
+            budget: BUDGET0,
             model: Model::neutral(),
             latched: [p; LATCHED],
-            budget: BUDGET0,
         }
     }
 
