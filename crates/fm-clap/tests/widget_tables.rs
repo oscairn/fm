@@ -307,7 +307,7 @@ fn table() -> String {
 #[test]
 fn the_algorithm_widgets_table_is_the_routings() {
     let path = "../../Layouts/widgets/algorithm.slint";
-    let file = std::fs::read_to_string(path).unwrap();
+    let file = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
     let (begin, end) = ("    // TABLE-BEGIN\n", "    // TABLE-END\n");
     let (a, b) = (file.find(begin).unwrap() + begin.len(), file.find(end).unwrap());
     let made = table();
