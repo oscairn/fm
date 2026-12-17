@@ -1113,8 +1113,16 @@ impl Plugin {
             (0xb0, 123, _) => self.note_off(a, frame, -1, ch, -1, false),
             // the controllers the core takes (CC 65, portamento, is not played)
             (0xb0, cc @ (1 | 2 | 4 | 11 | 66 | 67), v) => control(a, cc, v & 127),
-            // channel and key pressure: the sound's aftertouch (the latest wins)
-            (0xd0, v, _) | (0xa0, _, v) => control(a, PRESSURE, v & 127),
+            // channel pressure: aftertouch (box source 2); polyphonic aftertouch (0xAn): key controller sets
+            (0xd0, v, _) => control(a, PRESSURE, v & 127),
+            (0xa0, key, v) => a.events.push(
+                frame,
+                slot,
+                Kind::KeyPressure {
+                    key: key & 127,
+                    value: v & 127,
+                },
+            ),
             _ => {}
         }
     }
@@ -1139,6 +1147,13 @@ impl Plugin {
                     (0..SOUNDS as u8)
                         .filter(|&s| slots & bit(s) != 0)
                         .for_each(|s| events.push(frame, s, kind));
+                }
+            }
+            if id >= 0 || key >= 0 {
+                for (_, n) in notes.matching(id, channel, key) {
+                    if let Ok(k) = u8::try_from(n.key) {
+                        events.push(frame, n.slot, Kind::KeyPressure { key: k & 127, value });
+                    }
                 }
             }
         } else if kind == CLAP_NOTE_EXPRESSION_VOLUME {

@@ -6,7 +6,8 @@
 //!
 //! Id ranges: 0-40 part common, 100-134 filter and filter envelope, 200-266 part parameters
 //! (256-266 the controller boxes' own sources), 300-555 the controller boxes (box n's eight fields
-//! at 300 + 8 (n - 1)), 1000 + 100 op + k for operator `op` (0-7): switches at k 0-38, parameters
+//! at 300 + 8 (n - 1)), 600-627 the key controller boxes (key_box n's seven fields at
+//! 600 + 7 (n - 1)), 1000 + 100 op + k for operator `op` (0-7): switches at k 0-38, parameters
 //! at k 40-77.
 
 /// One parameter.
@@ -197,6 +198,24 @@ const BOX: [Row; 256] = boxes!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 2
 /// Fields a box has, in [`BOX`]'s order.
 pub const BOX_FIELDS: usize = 8;
 
+/// The key controller boxes 1-4 (per-key polyphonic aftertouch sets), raw: destination (the
+/// reference's key-controller number; 0: off), ratio, polarity (bipolar), curve bank, curve type
+/// and its two parameters.
+macro_rules! key_boxes {
+    ($($n:literal)*) => {[$(
+        (concat!("key_box", $n, "_dst"), 0, 58, 0),
+        (concat!("key_box", $n, "_ratio"), -128, 127, 0),
+        (concat!("key_box", $n, "_pol"), 0, 1, 0),
+        (concat!("key_box", $n, "_bank"), 0, 25, 0),
+        (concat!("key_box", $n, "_curve"), 0, 31, 0),
+        (concat!("key_box", $n, "_p1"), 0, 127, 5),
+        (concat!("key_box", $n, "_p2"), 0, 127, 0),
+    )*]};
+}
+const KEY_BOX: [Row; 28] = key_boxes!(1 2 3 4);
+/// Fields a key controller box has, in [`KEY_BOX`]'s order.
+pub const KEY_BOX_FIELDS: usize = 7;
+
 /// Per-operator switches (k 0-38): 32 controller-set switches, 4 key-controller-set switches,
 /// 3 sound-LFO destination switches; all on by default.
 const SWITCH_NAMES: [&str; 39] = [
@@ -286,8 +305,10 @@ const OP: [Row; 38] = [
 pub const OPS: usize = 8;
 /// Parameters an operator has: switches and parameters.
 pub const PER_OP: usize = SWITCH_NAMES.len() + OP.len();
+/// Index of key controller box 1's first field in [`PARAMS`].
+pub const KEY_BOX_BASE: usize = BOX_BASE + BOX.len();
 /// Index of operator 0's first switch in [`PARAMS`].
-pub const OP_BASE: usize = BOX_BASE + BOX.len();
+pub const OP_BASE: usize = KEY_BOX_BASE + KEY_BOX.len();
 /// Index of box 1's first field in [`PARAMS`].
 pub const BOX_BASE: usize = COMMON.len() + FILTER.len() + PART.len();
 /// All parameters.
@@ -308,7 +329,7 @@ const fn build() -> [Param; COUNT] {
     };
     let mut t = [zero; COUNT];
     let mut n = 0;
-    let groups: [(&[Row], u16); 4] = [(&COMMON, 0), (&FILTER, 100), (&PART, 200), (&BOX, 300)];
+    let groups: [(&[Row], u16); 5] = [(&COMMON, 0), (&FILTER, 100), (&PART, 200), (&BOX, 300), (&KEY_BOX, 600)];
     let mut g = 0;
     while g < groups.len() {
         let (rows, base) = groups[g];
@@ -517,6 +538,11 @@ pub const fn ctrl_set_index(op: usize, n: usize) -> usize {
     OP_BASE.wrapping_add(op.wrapping_mul(PER_OP)).wrapping_add(n)
 }
 
+/// The index of operator `op`'s key controller set switch `n` (0-3).
+pub const fn key_ctrl_set_index(op: usize, n: usize) -> usize {
+    (OP_BASE + 32).wrapping_add(op.wrapping_mul(PER_OP)).wrapping_add(n)
+}
+
 /// The index of operator `op`'s sound LFO destination box `d` (0-2).
 pub const fn slfo_box_index(op: usize, d: usize) -> usize {
     (OP_BASE + 36).wrapping_add(op.wrapping_mul(PER_OP)).wrapping_add(d)
@@ -528,7 +554,7 @@ mod tests {
 
     #[test]
     fn table_is_sorted_unique_and_sane() {
-        assert_eq!(COUNT, 41 + 35 + 67 + 256 + 8 * 77);
+        assert_eq!(COUNT, 41 + 35 + 67 + 256 + 28 + 8 * 77);
         assert_eq!(
             (PARAMS[Part::Knob as usize].id, PARAMS[Part::Knob as usize].name),
             (256, "knob1")
@@ -536,8 +562,15 @@ mod tests {
         assert_eq!(PARAMS[Part::Ribbon as usize].name, "ribbon");
         assert_eq!(PARAMS[Part::Switch as usize + 1].name, "switch2");
         assert_eq!((PARAMS[BOX_BASE].id, PARAMS[BOX_BASE].name), (300, "box1_src"));
-        let last = &PARAMS[OP_BASE - 1];
+        let last = &PARAMS[KEY_BOX_BASE - 1];
         assert_eq!((last.id, last.name), (555, "box32_p2"));
+        assert_eq!(
+            (PARAMS[KEY_BOX_BASE].id, PARAMS[KEY_BOX_BASE].name),
+            (600, "key_box1_dst")
+        );
+        let last_k = &PARAMS[OP_BASE - 1];
+        assert_eq!((last_k.id, last_k.name), (627, "key_box4_p2"));
+        assert_eq!(PARAMS[key_ctrl_set_index(2, 3)].name, "key_ctrl_set4");
         assert_eq!(PARAMS[ctrl_set_index(2, 31)].name, "ctrl_set32");
         for w in PARAMS.windows(2) {
             assert!(w[0].id < w[1].id, "{} then {}", w[0].id, w[1].id);

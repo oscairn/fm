@@ -6,10 +6,14 @@
 //! shapes as the sibling engines' measurements, within their precision); a box on any other destination, from a source the host cannot send, or on a
 //! curve not measured is reported by the coverage report (a curve not measured plays as linear).
 
-use crate::params::{ctrl_set_index, op_index, Common, Op, Part, BOX_BASE, BOX_FIELDS, OPS};
+use crate::params::{
+    ctrl_set_index, key_ctrl_set_index, op_index, Common, Op, Part, BOX_BASE, BOX_FIELDS, KEY_BOX_BASE, KEY_BOX_FIELDS,
+    OPS,
+};
 use crate::sound::Sound;
 
 pub const BOXES: usize = 32;
+pub const KEY_BOXES: usize = 4;
 
 /// The box sources the engine takes, by the reference's numbers: 0 pitch bend, 1 mod wheel, 2
 /// aftertouch, 3 and 4 the foot controllers, 6 the ribbon, 7 breath, 8-15 the assignable knobs,
@@ -173,6 +177,29 @@ impl Dest {
         }
     }
 
+    /// A key controller box's destination number (the reference's key-controller list, 0-58).
+    fn of_key(reference: i16) -> Option<Dest> {
+        match reference {
+            1 => Some(Dest::Pitch),
+            12 => Some(Dest::Pan),
+            13 => Some(Dest::LfoSpeed),
+            14 => Some(Dest::LfoPitch),
+            15 => Some(Dest::LfoAmp),
+            16 => Some(Dest::LfoFilter),
+            17 => Some(Dest::Cutoff),
+            18 => Some(Dest::Resonance),
+            19 => Some(Dest::Feedback),
+            20 => Some(Dest::OpPitch),
+            21 => Some(Dest::OpForm),
+            22 => Some(Dest::OpSpread),
+            23 => Some(Dest::OpFormant),
+            24 => Some(Dest::OpDetune),
+            25 => Some(Dest::OpLevelSens),
+            26 => Some(Dest::Level),
+            _ => None,
+        }
+    }
+
     /// A full box's steps: the level 96 and the cutoff 1024 (measured on this part type: 0.75 and
     /// 8 a ratio unit at full travel of a unipolar box), the resonance 128 (measured on the sample
     /// part's resonance, the same raw scale; not measured on this part type); the voice LFO's
@@ -215,10 +242,11 @@ impl Dest {
 /// A box the engine plays.
 #[derive(Clone, Copy, Debug)]
 pub struct Box {
-    /// Its number (0-31): the operators' switch for it.
+    /// Its number (0-31, or 0-3 for a key controller box): the operators' switch for it.
     pub n: usize,
     pub src: usize,
     pub dest: Dest,
+    key: bool,
     bipolar: bool,
     ratio: f32,
     curve: Option<usize>,
@@ -245,10 +273,40 @@ impl Box {
             n,
             src: src as usize,
             dest,
+            key: false,
             bipolar: g(3) != 0,
             // +127 plays as +128 (measured)
             ratio: f32::from(if ratio == 127 { 128 } else { ratio }),
             curve: curve(g(4), g(5), g(6), g(7)).flatten(),
+        })
+    }
+
+    /// Key controller box `n` (0-3) of `s`, driven by per-key polyphonic aftertouch (0-127).
+    fn read_key(s: &Sound, n: usize) -> Result<Box, Option<&'static str>> {
+        let g = |k: usize| {
+            s.get(
+                KEY_BOX_BASE
+                    .wrapping_add(KEY_BOX_FIELDS.wrapping_mul(n))
+                    .wrapping_add(k),
+            )
+        };
+        let (dst, ratio) = (g(0), g(1));
+        if dst == 0 || ratio == 0 {
+            return Err(None);
+        }
+        let mut dest =
+            Dest::of_key(dst).ok_or(Some("not covered (a destination without a law, or not the engine's)"))?;
+        if dest == Dest::LfoSpeed && s.get(Common::LfoSpeedRange as usize) != 0 {
+            dest = Dest::LfoExtSpeed;
+        }
+        Ok(Box {
+            n,
+            src: 0,
+            dest,
+            key: true,
+            bipolar: g(2) != 0,
+            ratio: f32::from(if ratio == 127 { 128 } else { ratio }),
+            curve: curve(g(3), g(4), g(5), g(6)).flatten(),
         })
     }
 
@@ -280,7 +338,15 @@ impl Box {
 
     /// Whether it reaches operator `op` (that operator's switch for it).
     pub fn reaches(&self, s: &Sound, op: usize) -> bool {
-        self.per_op() && s.get(ctrl_set_index(op, self.n)) != 0
+        if !self.per_op() {
+            return false;
+        }
+        let i = if self.key {
+            key_ctrl_set_index(op, self.n)
+        } else {
+            ctrl_set_index(op, self.n)
+        };
+        s.get(i) != 0
     }
 
     /// Whether it moves operators (those whose switch for it is on).
@@ -309,6 +375,17 @@ pub fn boxes(s: &Sound) -> impl Iterator<Item = Box> + '_ {
     (0..BOXES).filter_map(|n| Box::read(s, n).ok())
 }
 
+/// The key controller boxes of `s` the engine plays.
+pub fn key_boxes(s: &Sound) -> impl Iterator<Item = Box> + '_ {
+    (0..KEY_BOXES).filter_map(|n| Box::read_key(s, n).ok())
+}
+
+/// Whether any active key controller box of `s` produces a non-zero output at pressure 0
+/// (bipolar sets, or curves that are non-zero at input 0).
+pub fn key_rest_nonzero(s: &Sound) -> bool {
+    key_boxes(s).any(|b| b.steps(0.0) != 0)
+}
+
 /// Why box `n` of `s` is not played, or played only in part (a curve not measured, as linear).
 pub fn not_played(s: &Sound, n: usize) -> Option<&'static str> {
     match Box::read(s, n) {
@@ -316,6 +393,25 @@ pub fn not_played(s: &Sound, n: usize) -> Option<&'static str> {
         Ok(_) => {
             let g = |k: usize| s.get(BOX_BASE.wrapping_add(BOX_FIELDS.wrapping_mul(n)).wrapping_add(k));
             curve(g(4), g(5), g(6), g(7))
+                .is_none()
+                .then_some("not covered (a curve not measured: played as linear)")
+        }
+    }
+}
+
+/// Why key controller box `n` (0-3) of `s` is not played, or played only in part.
+pub fn key_not_played(s: &Sound, n: usize) -> Option<&'static str> {
+    match Box::read_key(s, n) {
+        Err(why) => why,
+        Ok(_) => {
+            let g = |k: usize| {
+                s.get(
+                    KEY_BOX_BASE
+                        .wrapping_add(KEY_BOX_FIELDS.wrapping_mul(n))
+                        .wrapping_add(k),
+                )
+            };
+            curve(g(3), g(4), g(5), g(6))
                 .is_none()
                 .then_some("not covered (a curve not measured: played as linear)")
         }
@@ -360,91 +456,91 @@ pub struct Steps {
     pub slfo_depth: [i32; 3],
 }
 
-pub fn steps(s: &Sound, src: &[f32; SOURCES]) -> Steps {
-    let mut t = Steps::default();
-    // (a loop, not `boxes`, so that each box's read stays inlined here: this runs at every event)
-    for b in (0..BOXES).filter_map(|n| Box::read(s, n).ok()) {
-        let k = b.steps(src.get(b.src).copied().unwrap_or(0.0));
-        let add = |x: &mut i32| *x = x.saturating_add(k);
-        match b.dest {
-            Dest::Cutoff => add(&mut t.cutoff),
-            Dest::Resonance => add(&mut t.resonance),
-            Dest::LfoSpeed | Dest::LfoExtSpeed => add(&mut t.lfo_speed),
-            Dest::LfoPitch => add(&mut t.lfo_pitch),
-            Dest::LfoAmp => add(&mut t.lfo_amp),
-            Dest::LfoFilter => add(&mut t.lfo_filter),
-            Dest::Pitch => add(&mut t.pitch),
-            Dest::AmpAttack => add(&mut t.amp[0]),
-            Dest::AmpDecay => add(&mut t.amp[1]),
-            Dest::AmpRelease => add(&mut t.amp[2]),
-            Dest::Feedback => add(&mut t.feedback),
-            Dest::MonoPoly => add(&mut t.mono_poly),
-            Dest::Pan => add(&mut t.pan),
-            Dest::FegDepth => add(&mut t.feg_depth),
-            Dest::PortaTime => add(&mut t.porta_time),
-            Dest::SlfoSpeed => add(&mut t.slfo_speed),
-            Dest::SlfoDepth1 => add(&mut t.slfo_depth[0]),
-            Dest::SlfoDepth2 => add(&mut t.slfo_depth[1]),
-            Dest::SlfoDepth3 => add(&mut t.slfo_depth[2]),
-            Dest::PegAttack => add(&mut t.peg_time[0]),
-            Dest::PegRelease => add(&mut t.peg_time[1]),
-            Dest::FegAttack => add(&mut t.feg_time[0]),
-            Dest::FegDecay => add(&mut t.feg_time[1]),
-            Dest::FegRelease => add(&mut t.feg_time[2]),
-            Dest::OpDetune | Dest::OpPegDecay | Dest::OpPegAttack => {
-                let ops = match b.dest {
-                    Dest::OpDetune => &mut t.op_detune,
-                    Dest::OpPegDecay => &mut t.op_peg_decay,
-                    _ => &mut t.op_peg_attack,
-                };
-                for (op, x) in ops.iter_mut().enumerate() {
-                    if b.reaches(s, op) {
-                        add(x);
-                    }
+#[inline(always)]
+fn accumulate(s: &Sound, b: &Box, k: i32, t: &mut Steps) {
+    let add = |x: &mut i32| *x = x.saturating_add(k);
+    match b.dest {
+        Dest::Cutoff => add(&mut t.cutoff),
+        Dest::Resonance => add(&mut t.resonance),
+        Dest::LfoSpeed | Dest::LfoExtSpeed => add(&mut t.lfo_speed),
+        Dest::LfoPitch => add(&mut t.lfo_pitch),
+        Dest::LfoAmp => add(&mut t.lfo_amp),
+        Dest::LfoFilter => add(&mut t.lfo_filter),
+        Dest::Pitch => add(&mut t.pitch),
+        Dest::AmpAttack => add(&mut t.amp[0]),
+        Dest::AmpDecay => add(&mut t.amp[1]),
+        Dest::AmpRelease => add(&mut t.amp[2]),
+        Dest::Feedback => add(&mut t.feedback),
+        Dest::MonoPoly => add(&mut t.mono_poly),
+        Dest::Pan => add(&mut t.pan),
+        Dest::FegDepth => add(&mut t.feg_depth),
+        Dest::PortaTime => add(&mut t.porta_time),
+        Dest::SlfoSpeed => add(&mut t.slfo_speed),
+        Dest::SlfoDepth1 => add(&mut t.slfo_depth[0]),
+        Dest::SlfoDepth2 => add(&mut t.slfo_depth[1]),
+        Dest::SlfoDepth3 => add(&mut t.slfo_depth[2]),
+        Dest::PegAttack => add(&mut t.peg_time[0]),
+        Dest::PegRelease => add(&mut t.peg_time[1]),
+        Dest::FegAttack => add(&mut t.feg_time[0]),
+        Dest::FegDecay => add(&mut t.feg_time[1]),
+        Dest::FegRelease => add(&mut t.feg_time[2]),
+        Dest::OpDetune | Dest::OpPegDecay | Dest::OpPegAttack => {
+            let ops = match b.dest {
+                Dest::OpDetune => &mut t.op_detune,
+                Dest::OpPegDecay => &mut t.op_peg_decay,
+                _ => &mut t.op_peg_attack,
+            };
+            for (op, x) in ops.iter_mut().enumerate() {
+                if b.reaches(s, op) {
+                    add(x);
                 }
             }
-            Dest::Level | Dest::OpPitch => {
-                let ops = if b.dest == Dest::Level {
-                    &mut t.level
+        }
+        Dest::Level | Dest::OpPitch => {
+            let ops = if b.dest == Dest::Level {
+                &mut t.level
+            } else {
+                &mut t.op_pitch
+            };
+            for (op, l) in ops.iter_mut().enumerate() {
+                if b.reaches(s, op) {
+                    add(l);
+                }
+            }
+        }
+        Dest::OpLevelSens => {
+            for (op, l) in t.level.iter_mut().enumerate() {
+                if b.reaches(s, op) {
+                    *l = l.saturating_add(b.share(s, op, k));
+                }
+            }
+        }
+        _ => {
+            let (i, j) = match b.dest {
+                Dest::OpForm => (0, 0),
+                Dest::OpSpread => (0, 1),
+                Dest::OpFormant => (0, 2),
+                Dest::OpAttack => (1, 0),
+                Dest::OpDecay1 => (1, 1),
+                Dest::OpDecay2 => (1, 2),
+                _ => (1, 3),
+            };
+            for op in (0..OPS).filter(|&op| b.reaches(s, op)) {
+                let x = if i == 0 {
+                    t.op_form.get_mut(op).and_then(|f| f.get_mut(j))
                 } else {
-                    &mut t.op_pitch
+                    t.op_time.get_mut(op).and_then(|f| f.get_mut(j))
                 };
-                for (op, l) in ops.iter_mut().enumerate() {
-                    if b.reaches(s, op) {
-                        add(l);
-                    }
-                }
-            }
-            Dest::OpLevelSens => {
-                for (op, l) in t.level.iter_mut().enumerate() {
-                    if b.reaches(s, op) {
-                        *l = l.saturating_add(b.share(s, op, k));
-                    }
-                }
-            }
-            _ => {
-                let (i, j) = match b.dest {
-                    Dest::OpForm => (0, 0),
-                    Dest::OpSpread => (0, 1),
-                    Dest::OpFormant => (0, 2),
-                    Dest::OpAttack => (1, 0),
-                    Dest::OpDecay1 => (1, 1),
-                    Dest::OpDecay2 => (1, 2),
-                    _ => (1, 3),
-                };
-                for op in (0..OPS).filter(|&op| b.reaches(s, op)) {
-                    let x = if i == 0 {
-                        t.op_form.get_mut(op).and_then(|f| f.get_mut(j))
-                    } else {
-                        t.op_time.get_mut(op).and_then(|f| f.get_mut(j))
-                    };
-                    if let Some(x) = x {
-                        add(x);
-                    }
+                if let Some(x) = x {
+                    add(x);
                 }
             }
         }
     }
+}
+
+#[inline(always)]
+fn clamp_steps(s: &Sound, t: &mut Steps) {
     let clamp = |x: i32, d: Dest| x.clamp(-d.span(), d.span());
     t.level = t.level.map(|x| clamp(x, Dest::Level));
     t.op_pitch = t.op_pitch.map(|x| clamp(x, Dest::OpPitch));
@@ -483,7 +579,34 @@ pub fn steps(s: &Sound, src: &[f32; SOURCES]) -> Steps {
     });
     t.op_time = t.op_time.map(|x| x.map(|x| clamp(x, Dest::OpAttack)));
     t.pitch = clamp(t.pitch, Dest::Pitch);
+}
+
+pub fn steps(s: &Sound, src: &[f32; SOURCES]) -> Steps {
+    let mut t = Steps::default();
+    // (a loop, not `boxes`, so that each box's read stays inlined here: this runs at every event)
+    for b in (0..BOXES).filter_map(|n| Box::read(s, n).ok()) {
+        let k = b.steps(src.get(b.src).copied().unwrap_or(0.0));
+        accumulate(s, &b, k, &mut t);
+    }
+    clamp_steps(s, &mut t);
     t
+}
+
+/// The key controller boxes' steps for one voice at polyphonic aftertouch `pressure` (0-127),
+/// returning both the key-only steps and the combined steps (added onto `base`, clamped within
+/// each destination's span).
+pub fn key_steps(s: &Sound, pressure: u8, base: &Steps) -> (Steps, Steps) {
+    let c = controller(pressure);
+    let mut kt = Steps::default();
+    let mut all = *base;
+    for b in (0..KEY_BOXES).filter_map(|n| Box::read_key(s, n).ok()) {
+        let k = b.steps(c);
+        accumulate(s, &b, k, &mut kt);
+        accumulate(s, &b, k, &mut all);
+    }
+    clamp_steps(s, &mut kt);
+    clamp_steps(s, &mut all);
+    (kt, all)
 }
 
 /// A voice LFO value 0-99 (speed, pitch or amplitude depth) moved by its boxes' steps: within
@@ -492,15 +615,19 @@ pub fn lfo_value(stored: i16, steps: i32) -> i32 {
     i32::from(stored).saturating_add(steps).clamp(0, 99)
 }
 
-/// Whether `s` has a box the engine plays on `d`.
+/// Whether `s` has a box or key controller box the engine plays on `d`.
 pub fn moves(s: &Sound, d: Dest) -> bool {
-    boxes(s).any(|b| b.dest == d)
+    boxes(s).chain(key_boxes(s)).any(|b| b.dest == d)
 }
 
-/// The most the boxes can raise each operator's level, in steps (within one span).
+/// The most the boxes and key controller boxes can raise each operator's level, in steps (within
+/// one span).
 pub fn reach(s: &Sound) -> [i32; OPS] {
     let mut up = [0i32; OPS];
-    for b in boxes(s).filter(|b| matches!(b.dest, Dest::Level | Dest::OpLevelSens)) {
+    for b in boxes(s)
+        .chain(key_boxes(s))
+        .filter(|b| matches!(b.dest, Dest::Level | Dest::OpLevelSens))
+    {
         let ends = [0.0, 1024.0].map(|c| Box { curve: None, ..b }.steps(c));
         for (op, u) in up.iter_mut().enumerate() {
             if b.reaches(s, op) {
@@ -905,5 +1032,74 @@ mod tests {
         // not measured: any member of type 2 not probed, other banks
         assert_eq!(curve(0, 2, 1, 1), None);
         assert_eq!(curve(1, 0, 8, 0), None);
+    }
+
+    /// Key controller boxes 1-4 (per-key polyphonic aftertouch), measured 2026-12-17 on the
+    /// reference: same source map, curve table, polarity, ratio and summing laws as `box1..32`,
+    /// with the key-controller destination numbering (1, 12-26) and `opN.key_ctrl_set1..4`.
+    #[test]
+    fn key_controller_boxes_measured() {
+        let base = Steps::default();
+        // pitch (dest 1), ratio +16: measured 0, 15.8, 511.2, 1023.6, 1543.7, 2047.7 cents
+        let s = sound("key_box1_dst=1 key_box1_ratio=16");
+        for (p, want) in [(0, 0), (1, 16), (32, 512), (64, 1024), (96, 1544), (127, 2048)] {
+            assert_eq!(key_steps(&s, p, &base).1.pitch, want, "p={p}");
+        }
+        assert!(!key_rest_nonzero(&s));
+        // bipolar (dest 1, ratio +8): measured -511.8, 0.0, +511.2 cents
+        let sb = sound("key_box1_dst=1 key_box1_ratio=8 key_box1_pol=1");
+        assert!(key_rest_nonzero(&sb));
+        assert_eq!([0, 64, 127].map(|p| key_steps(&sb, p, &base).1.pitch), [-512, 0, 512]);
+        // curve type 1 p1 7 (ratio +16): measured 0, 567.8, 819.5, 1239.6, 2047.7 cents
+        let sc = sound("key_box1_dst=1 key_box1_ratio=16 key_box1_curve=1 key_box1_p1=7");
+        for (p, want) in [(0, 0), (32, 568), (64, 820), (96, 1240), (127, 2048)] {
+            assert_eq!(key_steps(&sc, p, &base).1.pitch, want, "curve p={p}");
+        }
+        // curve non-zero at input 0 (type 5 p1 0 is 512 at input 0) triggers key_rest_nonzero
+        assert!(key_rest_nonzero(&sound(
+            "key_box1_dst=1 key_box1_ratio=8 key_box1_curve=5 key_box1_p1=0"
+        )));
+        // operator level (dest 26) and operator switch gating
+        let sl = sound("key_box1_dst=26 key_box1_ratio=-32 op2.key_ctrl_set1=0");
+        assert_eq!(key_steps(&sl, 64, &base).1.level[..2], [-24, 0]);
+        assert_eq!(key_steps(&sl, 127, &base).1.level[..2], [-48, 0]);
+        // reach includes key controller level raises
+        let su = sound("key_box1_dst=26 key_box1_ratio=32 op2.key_ctrl_set1=0");
+        assert_eq!(reach(&su)[..2], [48, 0]);
+        // EG level offset (dest 25): lowering only, scaled by level_ctrl_sens / 7
+        for (sens, want) in [(-7, 0), (0, 0), (3, -20), (7, -48)] {
+            let se = sound(&format!(
+                "key_box1_dst=25 key_box1_ratio=-32 op1.level_ctrl_sens={sens}"
+            ));
+            assert_eq!(key_steps(&se, 127, &base).1.level[0], want, "sens={sens}");
+        }
+        assert_eq!(
+            key_steps(
+                &sound("key_box1_dst=25 key_box1_ratio=32 op1.level_ctrl_sens=7"),
+                127,
+                &base
+            )
+            .1
+            .level[0],
+            0
+        );
+        // stacking with regular box and clamping to span
+        let st = sound("box1_dst=54 box1_ratio=8 key_box1_dst=1 key_box1_ratio=8");
+        let mut src = [0.0; SOURCES];
+        src[1] = controller(127);
+        let bt = steps(&st, &src);
+        assert_eq!(bt.pitch, 1024);
+        assert_eq!(key_steps(&st, 127, &bt).1.pitch, 2048);
+        // unsupported destination and unmeasured curve reported
+        assert!(key_not_played(&sound("key_box1_dst=2 key_box1_ratio=16"), 0).is_some());
+        assert!(key_not_played(&sound("key_box1_dst=27 key_box1_ratio=16"), 0).is_some());
+        assert!(key_not_played(&sound("key_box1_dst=1 key_box1_ratio=16 key_box1_bank=1"), 0).is_some());
+        assert_eq!(key_not_played(&sound("key_box1_dst=1 key_box1_ratio=16"), 0), None);
+        assert_eq!(key_not_played(&sound("key_box1_dst=2 key_box1_ratio=0"), 0), None);
+        // moves sees key controller boxes too
+        assert!(moves(&sound("key_box1_dst=12 key_box1_ratio=16"), Dest::Pan));
+        assert!(moves(&sound("key_box1_dst=14 key_box1_ratio=16"), Dest::LfoPitch));
+        assert!(moves(&sound("key_box1_dst=19 key_box1_ratio=16"), Dest::Feedback));
+        assert!(moves(&sound("key_box1_dst=21 key_box1_ratio=16"), Dest::OpForm));
     }
 }

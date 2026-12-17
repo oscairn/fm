@@ -3,7 +3,7 @@
 //! it. `docs/coverage.md` is the same table with each law's accuracy, and a test ties the two.
 //! A sound's report lists its parameters at non-default values that the engine does not play.
 
-use crate::params::{Param, Part, BOX_BASE, BOX_FIELDS, PARAMS};
+use crate::params::{Param, Part, BOX_BASE, BOX_FIELDS, KEY_BOX_BASE, KEY_BOX_FIELDS, PARAMS};
 use crate::sound::Sound;
 
 /// Played, or why not (the milestone that brings it).
@@ -87,17 +87,18 @@ pub fn status(p: &Param) -> &'static str {
         // M4: the sound LFO, its tempo sync, its destinations (those not played:
         // `slfo_destination`), boxes and ratios
         PLAYED
-    } else if (op && starts(&["ctrl_set"])) || (!op && starts(&["box", "knob", "ribbon", "switch"])) {
-        // M7: the controller boxes, their sources and the operators' switches for them (a box the
-        // engine does not play: `crate::boxes::not_played`)
+    } else if (op && starts(&["ctrl_set", "key_ctrl_set"]))
+        || (!op && starts(&["box", "key_box", "knob", "ribbon", "switch"]))
+    {
+        // M7: the controller boxes, key controller boxes, their sources and the operators'
+        // switches for them (a box the engine does not play: `crate::boxes::not_played` /
+        // `crate::boxes::key_not_played`)
         PLAYED
     } else if n == "pitch_ctrl_sens" || n == "level_ctrl_sens" {
         // M7: the operator frequency boxes' share, the operator level offset boxes' share
         PLAYED
     } else if starts(&["tuning_"]) {
         PLAYED
-    } else if starts(&["key_ctrl_set"]) {
-        "M7 (controllers, tuning)"
     } else if starts(&[
         "pitch_",
         "random_pitch",
@@ -157,6 +158,13 @@ pub fn not_covered(s: &Sound, mut f: impl FnMut(&'static Param, i16, &'static st
             f(p, s.get(i), why);
         }
     }
+    // each key controller box not played, by its destination
+    for n in 0..crate::boxes::KEY_BOXES {
+        let i = KEY_BOX_BASE + KEY_BOX_FIELDS * n;
+        if let (Some(why), Some(p)) = (crate::boxes::key_not_played(s, n), PARAMS.get(i)) {
+            f(p, s.get(i), why);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -176,10 +184,15 @@ mod tests {
             .collect();
         let mut seen = std::collections::HashSet::new();
         for p in PARAMS.iter() {
-            // operator parameters once as `opN.name`, the boxes' fields once as `boxN_field`
-            let name = match (p.op, p.name.strip_prefix("box").and_then(|r| r.split_once('_'))) {
-                (Some(_), _) => format!("`opN.{}`", p.name),
-                (None, Some((_, field))) => format!("`boxN_{field}`"),
+            // operator parameters once as `opN.name`, the boxes' fields once as `boxN_field` / `key_boxN_field`
+            let name = match (
+                p.op,
+                p.name.strip_prefix("box").and_then(|r| r.split_once('_')),
+                p.name.strip_prefix("key_box").and_then(|r| r.split_once('_')),
+            ) {
+                (Some(_), _, _) => format!("`opN.{}`", p.name),
+                (None, Some((_, field)), _) => format!("`boxN_{field}`"),
+                (None, None, Some((_, field))) => format!("`key_boxN_{field}`"),
                 _ => format!("`{}`", p.name),
             };
             if !seen.insert(name.clone()) {
