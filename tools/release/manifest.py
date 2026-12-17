@@ -73,6 +73,41 @@ def pack_asset_part(part, dist):
     }
 
 
+def pack_layouts(dist):
+    """Zip Layouts/ deterministically as <dist>/layouts.zip with paths relative to Layouts/."""
+    root = os.path.join(REPO, 'Layouts')
+    if not os.path.isdir(root):
+        return None
+    entries = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
+        for name in sorted(filenames):
+            if name.startswith('.'):
+                continue
+            full = os.path.join(dirpath, name)
+            if not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, root).replace(os.sep, '/')
+            entries.append((rel, full))
+    entries.sort(key=lambda item: item[0])
+    if not entries:
+        return None
+    out = os.path.join(dist, 'layouts.zip')
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        for arcname, full in entries:
+            info = zipfile.ZipInfo(arcname, EPOCH)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            with open(full, 'rb') as f:
+                z.writestr(info, f.read())
+    return {
+        'file': 'layouts.zip',
+        'sha256': sha256(out),
+        'size': os.path.getsize(out),
+    }
+
+
 def git(*args):
     return subprocess.run(('git', '-C', REPO) + args, capture_output=True, text=True,
                           check=True).stdout.strip()
@@ -169,6 +204,9 @@ def main():
     }
     if parts:
         manifest['assets'] = [pack_asset_part(p, dist) for p in parts]
+    layouts = pack_layouts(dist)
+    if layouts:
+        manifest['layouts'] = layouts
     if c.get('INIT_FILE'):
         # The init library (init_library.py): a package of its own, at this release's version, and a file of the release.
         path = os.path.join(dist, c['INIT_FILE'])
