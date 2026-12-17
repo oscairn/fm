@@ -32,13 +32,13 @@ the shell has one set of CLAP types and no casts. No framework: the shell is the
 
 | CLAP id | Parameter |
 |---|---|
-| the sound format's id (0-40, 100-134, 200-266, 300-555, 1000 + 100 op + k) | that sound parameter, raw units, its range and default (`docs/sound-format.md`) |
+| the sound format's id (0-40, 100-134, 200-266, 300-555, 600-627, 1000 + 100 op + k) | that sound parameter, raw units, its range and default (`docs/sound-format.md`) |
 | 10000 | output bus, 0 (main) to 8 |
 
 Ids never change: a new sound parameter takes the sound format's new id; shell parameters take ids
 from 10000 up. Every parameter is automatable and stepped; none is modulatable (`PARAM_MOD` is not
 taken). Names are the text form's (`algorithm`, `op3.level`), modules `Common`, `Filter`, `Part`,
-`Controllers` (ids 256-555), `Operator n`, `Output`.
+`Controllers` (ids 256-555, 600-627), `Operator n`, `Output`.
 
 The controller boxes' sources that a host cannot send as MIDI are sound parameters, named as the
 sibling engines name theirs so that a host and a converter treat the engines alike:

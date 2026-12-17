@@ -38,7 +38,7 @@ ranges, `docs/sound-format.md`).
   parameter takes effect at the start of the next stretch the sound renders in (a
   preparation), not at its frame (`docs/plugin.md`, "Coalescing").
 - The module string is `Common` (ids 0-40), `Filter` (100-134), `Part` (200-255),
-  `Controllers` (256-555), `Operator n` (1000 + 100 op + k), `Output` (10000) or `Model` (10001).
+  `Controllers` (256-555, 600-627), `Operator n` (1000 + 100 op + k), `Output` (10000) or `Model` (10001).
 - The saved state (`crates/fm-clap/src/state.rs`) holds every sound parameter of a sound
   in the sound format's text form, not one value per parameter; a parameter a state does
   not name keeps the default below. The output bus is part of the state's `sound` line.
@@ -467,6 +467,34 @@ row says No. See [models.md](models.md).
 | 553 | box32_curve | Controllers | 0 | 31 | 0 | yes | curve preset: bank, type and parameters, 0 to 31 | none | No | As boxN_bank |
 | 554 | box32_p1 | Controllers | 0 | 127 | 5 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
 | 555 | box32_p2 | Controllers | 0 | 127 | 0 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
+| 600 | key_box1_dst | Controllers | 0 | 58 | 0 | yes | 0 to 58: key-controller destination number (0 off) | none | No | Key controller box 1 destination (per-key polyphonic aftertouch; 1 pitch, 12 pan, 13-16 voice LFO, 17-18 filter, 19 feedback, 20-26 operator) |
+| 601 | key_box1_ratio | Controllers | -128 | 127 | 0 | yes | -128 to 127 (+127 plays as +128) | none | No | As boxN_ratio, applied to per-key polyphonic aftertouch |
+| 602 | key_box1_pol | Controllers | 0 | 1 | 0 | yes | 0 unipolar, 1 bipolar | none | No | Bipolar: o 512 (as boxN_pol) |
+| 603 | key_box1_bank | Controllers | 0 | 25 | 0 | yes | curve preset: bank, type and parameters, 0 to 25 | none | No | As boxN_bank |
+| 604 | key_box1_curve | Controllers | 0 | 31 | 0 | yes | curve preset: bank, type and parameters, 0 to 31 | none | No | As boxN_bank |
+| 605 | key_box1_p1 | Controllers | 0 | 127 | 5 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
+| 606 | key_box1_p2 | Controllers | 0 | 127 | 0 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
+| 607 | key_box2_dst | Controllers | 0 | 58 | 0 | yes | 0 to 58: key-controller destination number (0 off) | none | No | Key controller box 2 destination (per-key polyphonic aftertouch; 1 pitch, 12 pan, 13-16 voice LFO, 17-18 filter, 19 feedback, 20-26 operator) |
+| 608 | key_box2_ratio | Controllers | -128 | 127 | 0 | yes | -128 to 127 (+127 plays as +128) | none | No | As boxN_ratio, applied to per-key polyphonic aftertouch |
+| 609 | key_box2_pol | Controllers | 0 | 1 | 0 | yes | 0 unipolar, 1 bipolar | none | No | Bipolar: o 512 (as boxN_pol) |
+| 610 | key_box2_bank | Controllers | 0 | 25 | 0 | yes | curve preset: bank, type and parameters, 0 to 25 | none | No | As boxN_bank |
+| 611 | key_box2_curve | Controllers | 0 | 31 | 0 | yes | curve preset: bank, type and parameters, 0 to 31 | none | No | As boxN_bank |
+| 612 | key_box2_p1 | Controllers | 0 | 127 | 5 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
+| 613 | key_box2_p2 | Controllers | 0 | 127 | 0 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
+| 614 | key_box3_dst | Controllers | 0 | 58 | 0 | yes | 0 to 58: key-controller destination number (0 off) | none | No | Key controller box 3 destination (per-key polyphonic aftertouch; 1 pitch, 12 pan, 13-16 voice LFO, 17-18 filter, 19 feedback, 20-26 operator) |
+| 615 | key_box3_ratio | Controllers | -128 | 127 | 0 | yes | -128 to 127 (+127 plays as +128) | none | No | As boxN_ratio, applied to per-key polyphonic aftertouch |
+| 616 | key_box3_pol | Controllers | 0 | 1 | 0 | yes | 0 unipolar, 1 bipolar | none | No | Bipolar: o 512 (as boxN_pol) |
+| 617 | key_box3_bank | Controllers | 0 | 25 | 0 | yes | curve preset: bank, type and parameters, 0 to 25 | none | No | As boxN_bank |
+| 618 | key_box3_curve | Controllers | 0 | 31 | 0 | yes | curve preset: bank, type and parameters, 0 to 31 | none | No | As boxN_bank |
+| 619 | key_box3_p1 | Controllers | 0 | 127 | 5 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
+| 620 | key_box3_p2 | Controllers | 0 | 127 | 0 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
+| 621 | key_box4_dst | Controllers | 0 | 58 | 0 | yes | 0 to 58: key-controller destination number (0 off) | none | No | Key controller box 4 destination (per-key polyphonic aftertouch; 1 pitch, 12 pan, 13-16 voice LFO, 17-18 filter, 19 feedback, 20-26 operator) |
+| 622 | key_box4_ratio | Controllers | -128 | 127 | 0 | yes | -128 to 127 (+127 plays as +128) | none | No | As boxN_ratio, applied to per-key polyphonic aftertouch |
+| 623 | key_box4_pol | Controllers | 0 | 1 | 0 | yes | 0 unipolar, 1 bipolar | none | No | Bipolar: o 512 (as boxN_pol) |
+| 624 | key_box4_bank | Controllers | 0 | 25 | 0 | yes | curve preset: bank, type and parameters, 0 to 25 | none | No | As boxN_bank |
+| 625 | key_box4_curve | Controllers | 0 | 31 | 0 | yes | curve preset: bank, type and parameters, 0 to 31 | none | No | As boxN_bank |
+| 626 | key_box4_p1 | Controllers | 0 | 127 | 5 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
+| 627 | key_box4_p2 | Controllers | 0 | 127 | 0 | yes | curve preset: bank, type and parameters, 0 to 127 | none | No | As boxN_bank |
 | 1000 | op1.ctrl_set1 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1001 | op1.ctrl_set2 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1002 | op1.ctrl_set3 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
@@ -499,10 +527,10 @@ row says No. See [models.md](models.md).
 | 1029 | op1.ctrl_set30 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1030 | op1.ctrl_set31 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1031 | op1.ctrl_set32 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
-| 1032 | op1.key_ctrl_set1 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): The key controller boxes are not in the sound format |
-| 1033 | op1.key_ctrl_set2 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1034 | op1.key_ctrl_set3 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1035 | op1.key_ctrl_set4 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
+| 1032 | op1.key_ctrl_set1 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether key controller box 1 (`key_box1_*`) reaches the operator's per-operator destinations (20-26) |
+| 1033 | op1.key_ctrl_set2 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1034 | op1.key_ctrl_set3 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1035 | op1.key_ctrl_set4 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
 | 1036 | op1.slfo_box1 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Off: the sound LFO's destination 1 does not reach the operator (its operator destinations only) |
 | 1037 | op1.slfo_box2 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1038 | op1.slfo_box3 | Operator 1 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
@@ -576,10 +604,10 @@ row says No. See [models.md](models.md).
 | 1129 | op2.ctrl_set30 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1130 | op2.ctrl_set31 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1131 | op2.ctrl_set32 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
-| 1132 | op2.key_ctrl_set1 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): The key controller boxes are not in the sound format |
-| 1133 | op2.key_ctrl_set2 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1134 | op2.key_ctrl_set3 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1135 | op2.key_ctrl_set4 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
+| 1132 | op2.key_ctrl_set1 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether key controller box 1 (`key_box1_*`) reaches the operator's per-operator destinations (20-26) |
+| 1133 | op2.key_ctrl_set2 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1134 | op2.key_ctrl_set3 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1135 | op2.key_ctrl_set4 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
 | 1136 | op2.slfo_box1 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Off: the sound LFO's destination 1 does not reach the operator (its operator destinations only) |
 | 1137 | op2.slfo_box2 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1138 | op2.slfo_box3 | Operator 2 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
@@ -653,10 +681,10 @@ row says No. See [models.md](models.md).
 | 1229 | op3.ctrl_set30 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1230 | op3.ctrl_set31 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1231 | op3.ctrl_set32 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
-| 1232 | op3.key_ctrl_set1 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): The key controller boxes are not in the sound format |
-| 1233 | op3.key_ctrl_set2 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1234 | op3.key_ctrl_set3 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1235 | op3.key_ctrl_set4 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
+| 1232 | op3.key_ctrl_set1 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether key controller box 1 (`key_box1_*`) reaches the operator's per-operator destinations (20-26) |
+| 1233 | op3.key_ctrl_set2 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1234 | op3.key_ctrl_set3 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1235 | op3.key_ctrl_set4 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
 | 1236 | op3.slfo_box1 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Off: the sound LFO's destination 1 does not reach the operator (its operator destinations only) |
 | 1237 | op3.slfo_box2 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1238 | op3.slfo_box3 | Operator 3 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
@@ -730,10 +758,10 @@ row says No. See [models.md](models.md).
 | 1329 | op4.ctrl_set30 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1330 | op4.ctrl_set31 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1331 | op4.ctrl_set32 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
-| 1332 | op4.key_ctrl_set1 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): The key controller boxes are not in the sound format |
-| 1333 | op4.key_ctrl_set2 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1334 | op4.key_ctrl_set3 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1335 | op4.key_ctrl_set4 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
+| 1332 | op4.key_ctrl_set1 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether key controller box 1 (`key_box1_*`) reaches the operator's per-operator destinations (20-26) |
+| 1333 | op4.key_ctrl_set2 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1334 | op4.key_ctrl_set3 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1335 | op4.key_ctrl_set4 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
 | 1336 | op4.slfo_box1 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Off: the sound LFO's destination 1 does not reach the operator (its operator destinations only) |
 | 1337 | op4.slfo_box2 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1338 | op4.slfo_box3 | Operator 4 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
@@ -807,10 +835,10 @@ row says No. See [models.md](models.md).
 | 1429 | op5.ctrl_set30 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1430 | op5.ctrl_set31 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1431 | op5.ctrl_set32 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
-| 1432 | op5.key_ctrl_set1 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): The key controller boxes are not in the sound format |
-| 1433 | op5.key_ctrl_set2 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1434 | op5.key_ctrl_set3 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1435 | op5.key_ctrl_set4 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
+| 1432 | op5.key_ctrl_set1 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether key controller box 1 (`key_box1_*`) reaches the operator's per-operator destinations (20-26) |
+| 1433 | op5.key_ctrl_set2 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1434 | op5.key_ctrl_set3 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1435 | op5.key_ctrl_set4 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
 | 1436 | op5.slfo_box1 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Off: the sound LFO's destination 1 does not reach the operator (its operator destinations only) |
 | 1437 | op5.slfo_box2 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1438 | op5.slfo_box3 | Operator 5 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
@@ -884,10 +912,10 @@ row says No. See [models.md](models.md).
 | 1529 | op6.ctrl_set30 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1530 | op6.ctrl_set31 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1531 | op6.ctrl_set32 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
-| 1532 | op6.key_ctrl_set1 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): The key controller boxes are not in the sound format |
-| 1533 | op6.key_ctrl_set2 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1534 | op6.key_ctrl_set3 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1535 | op6.key_ctrl_set4 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
+| 1532 | op6.key_ctrl_set1 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether key controller box 1 (`key_box1_*`) reaches the operator's per-operator destinations (20-26) |
+| 1533 | op6.key_ctrl_set2 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1534 | op6.key_ctrl_set3 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1535 | op6.key_ctrl_set4 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
 | 1536 | op6.slfo_box1 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Off: the sound LFO's destination 1 does not reach the operator (its operator destinations only) |
 | 1537 | op6.slfo_box2 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1538 | op6.slfo_box3 | Operator 6 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
@@ -961,10 +989,10 @@ row says No. See [models.md](models.md).
 | 1629 | op7.ctrl_set30 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1630 | op7.ctrl_set31 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1631 | op7.ctrl_set32 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
-| 1632 | op7.key_ctrl_set1 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): The key controller boxes are not in the sound format |
-| 1633 | op7.key_ctrl_set2 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1634 | op7.key_ctrl_set3 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1635 | op7.key_ctrl_set4 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
+| 1632 | op7.key_ctrl_set1 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether key controller box 1 (`key_box1_*`) reaches the operator's per-operator destinations (20-26) |
+| 1633 | op7.key_ctrl_set2 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1634 | op7.key_ctrl_set3 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1635 | op7.key_ctrl_set4 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
 | 1636 | op7.slfo_box1 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Off: the sound LFO's destination 1 does not reach the operator (its operator destinations only) |
 | 1637 | op7.slfo_box2 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1638 | op7.slfo_box3 | Operator 7 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |
@@ -1038,10 +1066,10 @@ row says No. See [models.md](models.md).
 | 1729 | op8.ctrl_set30 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1730 | op8.ctrl_set31 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | 1731 | op8.ctrl_set32 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
-| 1732 | op8.key_ctrl_set1 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): The key controller boxes are not in the sound format |
-| 1733 | op8.key_ctrl_set2 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1734 | op8.key_ctrl_set3 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
-| 1735 | op8.key_ctrl_set4 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on (not played yet) | none | No | Not played yet, M7 (controllers, tuning): As key_ctrl_set1 |
+| 1732 | op8.key_ctrl_set1 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Whether key controller box 1 (`key_box1_*`) reaches the operator's per-operator destinations (20-26) |
+| 1733 | op8.key_ctrl_set2 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1734 | op8.key_ctrl_set3 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
+| 1735 | op8.key_ctrl_set4 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As key_ctrl_set1 |
 | 1736 | op8.slfo_box1 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | Off: the sound LFO's destination 1 does not reach the operator (its operator destinations only) |
 | 1737 | op8.slfo_box2 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 2 |
 | 1738 | op8.slfo_box3 | Operator 8 | 0 | 1 | 1 | yes | 0 off, 1 on | none | No | As opN.slfo_box1, destination 3 |

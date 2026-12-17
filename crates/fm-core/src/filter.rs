@@ -1230,6 +1230,38 @@ impl Voices {
             *m = if *m & fb != 0 { *m | tb } else { *m & !tb };
         }
     }
+
+    /// Copies slot `from` of `src` into slot `to` of `self` (used when stepping a single voice of
+    /// a lane with key controller sets).
+    pub fn copy_slot(&mut self, src: &Self, from: usize, to: usize) {
+        fn one<T: Copy>(dst: &mut [T; W], src: &[T; W], from: usize, to: usize) {
+            if let (Some(x), Some(y)) = (src.get(from).copied(), dst.get_mut(to)) {
+                *y = x;
+            }
+        }
+        self.g = src.g;
+        for (d, s) in self.st.iter_mut().zip(src.st.iter()) {
+            one(d, s, from, to);
+        }
+        for (d, s) in self.c.iter_mut().zip(src.c.iter()) {
+            one(d, s, from, to);
+        }
+        macro_rules! cp {
+            ($($f:ident)*) => { $(one(&mut self.$f, &src.$f, from, to);)* };
+        }
+        cp!(lvl left step ratio damp depth hpf kscale tv pos gl gr seg);
+        let (fb, tb) = (bit(from), bit(to));
+        self.fresh = if src.fresh & fb != 0 {
+            self.fresh | tb
+        } else {
+            self.fresh & !tb
+        };
+        self.fresh_pan = if src.fresh_pan & fb != 0 {
+            self.fresh_pan | tb
+        } else {
+            self.fresh_pan & !tb
+        };
+    }
 }
 
 // the cutoff's measured points (value, Hz)

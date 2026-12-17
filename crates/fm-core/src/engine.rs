@@ -116,6 +116,8 @@ pub enum Kind {
     Control { cc: u8, value: u8 },
     /// [`Engine::volume`]: a note's volume, linear
     Volume { id: u32, gain: f32 },
+    /// [`Engine::key_pressure`]: polyphonic aftertouch on `key` (0-127) at `value` (0-127)
+    KeyPressure { key: u8, value: u8 },
 }
 
 /// The controller number [`Engine::control`] takes for channel or key pressure (aftertouch).
@@ -305,6 +307,12 @@ pub struct Prepared {
     /// sensitivity / 7 (ratio-mode live operators).
     op_pitch_box: bool,
     op_sens: [f32; OPS],
+    /// Whether any key controller box is active, whether any produces non-zero steps at pressure 0
+    /// (bipolar or a non-zero-at-0 curve), and whether any touches feedback, forms, pan or the
+    /// voice LFO's filter depth.
+    key_boxed: bool,
+    key_rest: bool,
+    key_kern: bool,
 }
 
 /// The box destinations the sound is prepared again for.
@@ -550,6 +558,9 @@ impl Prepared {
             kern_box: false,
             op_pitch_box: false,
             op_sens: [0.0; OPS],
+            key_boxed: false,
+            key_rest: false,
+            key_kern: false,
             delay_ms: laws::key_on_delay_ms(i32::from(s.get(Common::KeyOnDelay as usize))) as f32,
         };
         let carrier_gain_db =
@@ -565,7 +576,25 @@ impl Prepared {
         let mut audible = 0u8;
         let mut forms = [(0, 0, 0); OPS];
         p.boxed = boxes::boxes(s).next().is_some();
-        let up = if p.boxed { boxes::reach(s) } else { [0; OPS] };
+        p.key_boxed = boxes::key_boxes(s).next().is_some();
+        p.key_rest = p.key_boxed && boxes::key_rest_nonzero(s);
+        p.key_kern = p.key_boxed
+            && boxes::key_boxes(s).any(|b| {
+                matches!(
+                    b.dest,
+                    boxes::Dest::Feedback
+                        | boxes::Dest::OpForm
+                        | boxes::Dest::OpSpread
+                        | boxes::Dest::OpFormant
+                        | boxes::Dest::Pan
+                        | boxes::Dest::LfoFilter
+                )
+            });
+        let up = if p.boxed || p.key_boxed {
+            boxes::reach(s)
+        } else {
+            [0; OPS]
+        };
         for op in 0..OPS {
             let bit = 1u8 << op;
             let carrier = r.carriers & bit != 0;
@@ -1225,6 +1254,57 @@ impl Lane {
         self.free(from);
     }
 
+    /// Copies slot `from` of `src` into slot `to` of `self` without freeing `src` (used to isolate
+    /// one voice when stepping a lane with key controller sets).
+    #[inline(never)]
+    fn copy_slot(&mut self, src: &Lane, from: usize, to: usize) {
+        fn one<T: Copy>(dst: &mut [T; W], src: &[T; W], from: usize, to: usize) {
+            if let (Some(x), Some(y)) = (src.get(from).copied(), dst.get_mut(to)) {
+                *y = x;
+            }
+        }
+        fn col<T: Copy, const K: usize>(dst: &mut [[T; W]; K], src: &[[T; W]; K], from: usize, to: usize) {
+            for (d, s) in dst.iter_mut().zip(src.iter()) {
+                one(d, s, from, to);
+            }
+        }
+        macro_rules! cp2 {
+            ($($f:ident)*) => { $(col(&mut self.$f, &src.$f, from, to);)* };
+        }
+        macro_rules! cp1 {
+            ($($f:ident)*) => { $(one(&mut self.$f, &src.$f, from, to);)* };
+        }
+        cp2!(ph sdt inc gain fb lvl tgt fall rise top seg count);
+        cp1!(fade left vel bound vol og key id age lfo_ph lfo_t lfo_rnd);
+        col(&mut self.pt.base, &src.pt.base, from, to);
+        col(&mut self.pt.op, &src.pt.op, from, to);
+        one(&mut self.pt.c, &src.pt.c, from, to);
+        one(&mut self.pt.c_scale, &src.pt.c_scale, from, to);
+        one(&mut self.pt.c_rate, &src.pt.c_rate, from, to);
+        one(&mut self.pt.c_fix, &src.pt.c_fix, from, to);
+        one(&mut self.pt.glide, &src.pt.glide, from, to);
+        one(&mut self.pt.glide_step, &src.pt.glide_step, from, to);
+        one(&mut self.pt.c_seg, &src.pt.c_seg, from, to);
+        self.post.copy_slot(&src.post, from, to);
+        let (f, t) = (bit(from), bit(to));
+        macro_rules! cpb {
+            ($($m:ident)*) => { $(self.$m = if src.$m & f != 0 { self.$m | t } else { self.$m & !t };)* };
+        }
+        cpb!(used held sustained latch ending retrig orphan moving);
+        let shift = |dst: &mut u32, sv: u32| {
+            let w = sv & slot_ops(from);
+            let shifted = if from >= to {
+                w.checked_shr((from - to) as u32)
+            } else {
+                w.checked_shl((to - from) as u32)
+            };
+            *dst = (*dst & !slot_ops(to)) | shifted.unwrap_or(0);
+        };
+        shift(&mut self.watch, src.watch);
+        shift(&mut self.pt.op_attack, src.pt.op_attack);
+        shift(&mut self.pt.op_decay, src.pt.op_decay);
+    }
+
     /// The output of a step of `n` frames times each voice's gain (its note's volume times
     /// `want`), ramped linearly from the last step's. (Not inlined: inlined, it cost a voice alone
     /// 0.9 % with no controller at work, the lane gate's margin.)
@@ -1593,6 +1673,10 @@ pub struct Engine {
     latched: [Prepared; LATCHED],
     /// Latched `(attack_over, attack_start)` pairs (log2) for each latched snapshot (cold).
     latched_env: [(f32, f32); LATCHED],
+    /// Per-voice polyphonic aftertouch (0-127) and dirty-slot bitmask per lane (cold: kept after
+    /// `latched_env` so `Lane` and hot cache sets do not move).
+    key_pat: [[u8; W]; LANES],
+    key_pat_dirty: [u8; LANES],
 }
 
 /// What only the voice budget reads, which rendering never touches (one field of the engine, so
@@ -1704,6 +1788,8 @@ impl Engine {
                 (laws::ATTACK_OVER_DB * DPD) as f32,
                 (laws::ATTACK_START_DB * DPD) as f32,
             ); LATCHED],
+            key_pat: [[0; W]; LANES],
+            key_pat_dirty: [0; LANES],
         }
     }
 
@@ -1896,6 +1982,7 @@ impl Engine {
         (self.clock, self.at, self.slfo, self.keys_n) = (0, 0, [SLFO0; SOUNDS], [0; SOUNDS]);
         let tempo = self.budget.tempo;
         (self.pan_on, self.delayed_n, self.budget) = (false, 0, Budget { tempo, ..BUDGET0 });
+        (self.key_pat, self.key_pat_dirty) = ([[0; W]; LANES], [0; LANES]);
     }
 
     /// Sets the host's tempo in quarter notes a minute (120 until a host gives one; a value that is
@@ -2220,6 +2307,12 @@ impl Engine {
         ) {
             (*k, *i, *a, *vl) = (h.key, h.id, self.age, h.velocity);
         }
+        if let Some(kp) = self.key_pat.get_mut(li).and_then(|r| r.get_mut(s)) {
+            *kp = 0;
+        }
+        if let Some(kd) = self.key_pat_dirty.get_mut(li) {
+            *kd &= !bit(s);
+        }
         if let Some(b) = self.budget.born.get_mut(li) {
             bear(b, lane, self.budget.serial, now);
         }
@@ -2297,6 +2390,14 @@ impl Engine {
         }
         if let (Some(l), Some(vl)) = (lane.left.get_mut(s), lane.vel.get_mut(s)) {
             (*l, *vl) = (1.0, velocity);
+        }
+        if let Some(li) = found {
+            if let Some(kp) = self.key_pat.get_mut(li).and_then(|r| r.get_mut(s)) {
+                *kp = 0;
+            }
+            if let Some(kd) = self.key_pat_dirty.get_mut(li) {
+                *kd &= !b;
+            }
         }
         if let Some(b) = found.and_then(|i| self.budget.born.get_mut(i)) {
             bear(b, lane, self.budget.serial, self.clock.wrapping_add(self.at as u64));
@@ -2552,6 +2653,33 @@ impl Engine {
     }
 
     /// What the controllers of `sound` do to it now ([`Mods`]).
+    /// Sets the polyphonic aftertouch (0-127) of every sounding voice playing `key` on `sound`,
+    /// driving the sound's key controller sets (1-4). Pre-key-on values are ignored: a new note
+    /// always starts at pressure 0 (measured).
+    pub fn key_pressure(&mut self, sound: usize, key: u8, value: u8) {
+        if sound >= SOUNDS {
+            return;
+        }
+        let (key, value, s8) = (key.min(127), value.min(127), sound as u8);
+        for i in bits(self.live) {
+            let Some(lane) = self.lanes.get_mut(i).filter(|l| l.used != 0 && l.sound == s8) else {
+                continue;
+            };
+            for s in bits(u64::from(lane.used)) {
+                if lane.key.get(s) == Some(&key) {
+                    if let Some(p) = self.key_pat.get_mut(i).and_then(|r| r.get_mut(s)) {
+                        if *p != value {
+                            *p = value;
+                            if let Some(d) = self.key_pat_dirty.get_mut(i) {
+                                *d |= bit(s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn refresh(&mut self, sound: usize) {
         let (Some(c), Some(m), Some(p), Some(&b)) = (
             self.ctl.get(sound),
@@ -2570,8 +2698,12 @@ impl Engine {
             ..MODS0
         };
         let mut read = None;
-        if p.boxed {
-            let t = boxes::steps(&p.sound, &sources(p, c, b));
+        if p.boxed || p.key_boxed {
+            let t = if p.boxed {
+                boxes::steps(&p.sound, &sources(p, c, b))
+            } else {
+                boxes::Steps::default()
+            };
             read = (p.env_box || p.filter_box || p.kern_box).then_some(t);
             let carriers = u32::from(p.plan.carriers);
             let ops = (0..OPS).zip(p.levels.iter().zip(t.level.iter()).zip(m.lvl.iter_mut()));
@@ -3092,6 +3224,7 @@ impl Engine {
                         Kind::Choke { id } => self.choke_note(s, id, end),
                         Kind::Control { cc, value } => self.control(s, cc, value),
                         Kind::Volume { id, gain } => self.volume(s, id, gain),
+                        Kind::KeyPressure { key, value } => self.key_pressure(s, key, value),
                     }
                 }
                 self.render_sound::<V>(sound, pair, &mut left, from, frames, end);
@@ -3137,6 +3270,10 @@ impl Engine {
         let Some(p) = self.sounds.get(usize::from(sound)) else {
             return;
         };
+        if p.key_boxed {
+            self.render_sound_key::<V>(sound, out, written, from, to, end);
+            return;
+        }
         // a sound with pan adds to the block's pair for those, the others to the left channel,
         // each cleared when a lane first plays into it
         let panned = p.filter.pan_on;
@@ -3220,6 +3357,143 @@ impl Engine {
                     }
                     1 => step::<1, scalar::F<1>>(lane, lp, &c, t, end, o, y1, v, m),
                     _ => step::<W, V>(lane, lp, &c, t, end, o, y4, v, m),
+                }
+            }
+            if lane.used == 0 {
+                lane.latched = 0;
+            }
+        }
+    }
+
+    /// Out-of-line counterpart of [`render_sound`] for sounds with active key controller boxes,
+    /// keeping `render_sound`'s stack frame and hot cache lines untouched for all other sounds.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn render_sound_key<V: F4>(
+        &mut self,
+        sound: u8,
+        out: &mut [[f32; BLOCK]; 2],
+        written: &mut bool,
+        from: usize,
+        to: usize,
+        end: &mut impl FnMut(NoteEnd),
+    ) {
+        let Some(p) = self.sounds.get(usize::from(sound)) else {
+            return;
+        };
+        let panned = p.filter.pan_on;
+        let (pan_on, [left, right]) = (&mut self.pan_on, &mut self.pan);
+        let mono = &mut out[0];
+        let m = self.mods.get(usize::from(sound)).filter(|m| m.on);
+        let ctl = self.ctl.get(usize::from(sound)).copied().unwrap_or(CTL_REST);
+        let bend = self.bend.get(usize::from(sound)).copied().unwrap_or(0);
+        let gain = m.map_or(1.0, |m| m.gain);
+        let bt = if p.boxed {
+            boxes::steps(&p.sound, &sources(p, &ctl, bend))
+        } else {
+            boxes::Steps::default()
+        };
+        let lfo_speed = m.map_or(p.lfo_speed.1, |m| m.lfo_speed);
+        let env0 = (self.attack_over, self.attack_start);
+        let c_base = Ctx {
+            rate: self.rate,
+            shed_step: self.shed_step,
+            retrig_step: self.retrig_step,
+            ms: (1000.0 / self.rate) as f32,
+            bend: laws::bend_steps(i32::from(bend), i32::from(p.bend.0), i32::from(p.bend.1)) as f32 / 2048.0
+                + m.map_or(0.0, |m| m.pitch),
+            fixed_max: (laws::FIXED_MAX_HZ / self.rate * 4_294_967_296.0) as f32,
+            tick: self.tick,
+            lfo_inc: if lfo_speed == p.lfo_speed.1 {
+                lfo_inc(p.lfo_hz, self.rate)
+            } else {
+                lfo_inc(laws::lfo_hz(p.lfo_speed.0, i32::from(lfo_speed)) as f32, self.rate)
+            },
+            lfo_hold: (f64::from(p.lfo_hold) * self.rate) as f32,
+            lfo_speed,
+            lfo_depths: m.map_or(p.lfo_depths, |m| m.lfo_depths),
+            op_pitch: p.op_pitch_box.then(|| m.map_or(NO_PITCH, |m| &m.op_pitch)),
+            attack_over: env0.0,
+            attack_start: env0.1,
+        };
+        let clock = self.clock;
+        let mut sv = [0.0f32; BLOCK / STEP];
+        if let Some(l) = self.slfo.get_mut(usize::from(sound)).filter(|_| p.slfo != 0) {
+            l.steps(p, self.rate, to.saturating_sub(from), &mut sv);
+        }
+        let (y1, y4) = (&mut self.y1, &mut self.y4);
+        let latched = &self.latched;
+        let latched_env = &self.latched_env;
+        let key_pat = &mut self.key_pat;
+        let key_pat_dirty = &mut self.key_pat_dirty;
+        for i in bits(self.live) {
+            let Some(lane) = self.lanes.get_mut(i).filter(|l| l.used != 0 && l.sound == sound) else {
+                continue;
+            };
+            let (Some(pat), Some(dirty)) = (key_pat.get_mut(i), key_pat_dirty.get_mut(i)) else {
+                continue;
+            };
+            let (lp, c) = if lane.latched == 0 {
+                (p, c_base)
+            } else {
+                let k = usize::from(lane.latched - 1);
+                let (ao, as_) = latched_env.get(k).copied().unwrap_or(env0);
+                let mut c = c_base;
+                (c.attack_over, c.attack_start) = (ao, as_);
+                (latched.get(k).unwrap_or(p), c)
+            };
+            if panned && !*pan_on {
+                (*left, *right, *pan_on) = ([0.0; BLOCK], [0.0; BLOCK], true);
+            } else if !panned && !*written {
+                (*mono, *written) = ([0.0; BLOCK], true);
+            }
+            let mut f = from;
+            let mut k = 0usize;
+            while f < to {
+                let e = to.min(f.saturating_add(STEP));
+                let o = if panned {
+                    left.get_mut(f..e).zip(right.get_mut(f..e)).map(|(l, r)| Out::Pan(l, r))
+                } else {
+                    mono.get_mut(f..e).map(Out::Mono)
+                };
+                let Some(o) = o else { break };
+                let t = clock.wrapping_add(f as u64);
+                f = e;
+                let v = sv.get(k).copied().unwrap_or(0.0);
+                k = k.wrapping_add(1);
+                while lane.used & lane.used.wrapping_add(1) != 0 {
+                    let (dst, src) = (
+                        (!lane.used).trailing_zeros() as usize,
+                        7usize.wrapping_sub(lane.used.leading_zeros() as usize),
+                    );
+                    lane.mv(src, dst);
+                    if let (Some(pv), Some(pd)) = (pat.get(src).copied(), pat.get_mut(dst)) {
+                        *pd = pv;
+                    }
+                    if let Some(ps) = pat.get_mut(src) {
+                        *ps = 0;
+                    }
+                    let (fb, tb) = (bit(src), bit(dst));
+                    *dirty = if *dirty & fb != 0 { *dirty | tb } else { *dirty & !tb };
+                    *dirty &= !fb;
+                }
+                if lane.used == 0 {
+                    lane.latched = 0;
+                    *pat = [0; W];
+                    *dirty = 0;
+                    break;
+                }
+                if lp.key_rest || pat.iter().any(|&x| x != 0) {
+                    step_key(lane, pat, dirty, lp, &c, t, end, o, y1, v, &bt, gain);
+                } else {
+                    if *dirty != 0 {
+                        lane.jump = true;
+                        *dirty = 0;
+                    }
+                    match lane.used {
+                        1 => step::<1, scalar::F<1>>(lane, lp, &c, t, end, o, y1, v, m),
+                        _ => step::<W, V>(lane, lp, &c, t, end, o, y4, v, m),
+                    }
                 }
             }
             if lane.used == 0 {
@@ -3477,6 +3751,174 @@ enum Out<'a> {
 /// (1 to 16 frames: a shorter step is rendered whole, its phases and feedback history then set
 /// to where its last frame left them), from frame `t` of the engine's clock.
 #[inline(always)]
+/// Builds the [`Mods`] for a single voice's combined controller + key controller box steps `t`.
+fn key_mods(p: &Prepared, t: &boxes::Steps, gain: f32) -> Mods {
+    let mut m = Mods {
+        gain,
+        lfo_depths: p.lfo_depths,
+        lfo_speed: p.lfo_speed.1,
+        ..MODS0
+    };
+    let carriers = u32::from(p.plan.carriers);
+    for (op, ((&(level, top), &st), l)) in (0..OPS).zip(p.levels.iter().zip(t.level.iter()).zip(m.lvl.iter_mut())) {
+        if (level == top && st == 0) || !has(u32::from(p.plan.live), op) {
+            continue;
+        }
+        let db = |l: i32| {
+            if has(carriers, op) {
+                laws::carrier_level_db(l)
+            } else {
+                laws::modulator_level_db(l)
+            }
+        };
+        let now = i32::from(level).saturating_add(st).clamp(0, 99);
+        *l = ((db(now) - db(i32::from(top))) * DPD).max(f64::from(FLOOR) * 2.0) as f32;
+        m.lvl_on = true;
+    }
+    (m.cut, m.res) = (t.cutoff as f32, t.resonance as f32);
+    let moved = |k: Common, st: i32| boxes::lfo_value(p.sound.get(k as usize), st);
+    if t.lfo_pitch != 0 {
+        m.lfo_depths.0 = laws::lfo_pitch_d(moved(Common::LfoPitchDepth, t.lfo_pitch)) as f32;
+    }
+    if t.lfo_amp != 0 {
+        m.lfo_depths.1 = laws::lfo_amp_steps(moved(Common::LfoAmpDepth, t.lfo_amp)) as f32;
+    }
+    if t.lfo_speed != 0 {
+        m.lfo_speed = if p.lfo_speed.0 {
+            i32::from(p.lfo_speed.1).saturating_add(t.lfo_speed).clamp(0, 415) as i16
+        } else {
+            moved(Common::LfoSpeed, t.lfo_speed) as i16
+        };
+    }
+    m.on = m.gain != 1.0
+        || m.lvl_on
+        || m.cut != 0.0
+        || m.res != 0.0
+        || m.lfo_depths != p.lfo_depths
+        || m.lfo_speed != p.lfo_speed.1;
+    m
+}
+
+/// Steps one lane of a sound with active key controller sets, evaluating each voice at its own
+/// polyphonic aftertouch pressure via `step::<1>`. Kept out-of-line so sounds without key
+/// controller sets pay only a single flag check.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn step_key(
+    lane: &mut Lane,
+    pat: &mut [u8; W],
+    dirty: &mut u8,
+    p: &Prepared,
+    c_base: &Ctx,
+    clock: u64,
+    end: &mut impl FnMut(NoteEnd),
+    mut out: Out,
+    y1: &mut [[[f32; 1]; STEP]; OPS],
+    sv: f32,
+    bt: &boxes::Steps,
+    gain: f32,
+) {
+    let used = lane.used;
+    for s in bits(u64::from(used)) {
+        let mut one = LANE0;
+        one.sound = lane.sound;
+        one.vol_on = lane.vol_on;
+        one.sdt_d = lane.sdt_d;
+        one.bend = lane.bend;
+        one.jump = lane.jump || (*dirty & bit(s)) != 0;
+        one.copy_slot(lane, s, 0);
+        let pressure = pat.get(s).copied().unwrap_or(0);
+        let key = one.key[0];
+        let (kt, all) = boxes::key_steps(&p.sound, pressure, bt);
+        let m = key_mods(p, &all, gain);
+        let mut op_pitch = [0.0f32; OPS];
+        let k_pitch_oct = all.pitch.saturating_sub(bt.pitch) as f32 / 1200.0;
+        let mut pitch_on = false;
+        for (op, dst) in op_pitch.iter_mut().enumerate() {
+            let mut oct = 0.0f32;
+            if k_pitch_oct != 0.0 && !has(u32::from(p.fixed), op) {
+                oct += k_pitch_oct;
+            }
+            if let (Some(&st), Some(&sens)) = (all.op_pitch.get(op), p.op_sens.get(op)) {
+                if st != 0 && sens != 0.0 {
+                    oct += st as f32 * sens / 1200.0;
+                }
+            }
+            if let Some(&dd) = kt.op_detune.get(op).filter(|&&d| d != 0) {
+                let d0 = i32::from(p.detune.get(op).copied().unwrap_or(0));
+                let d = d0.saturating_add(dd).clamp(-15, 15);
+                if d != d0 {
+                    let k = i32::from(key).wrapping_add(i32::from(p.note_shift));
+                    oct += laws::detune_steps(d, k).wrapping_sub(laws::detune_steps(d0, k)) as f32 / 2048.0;
+                }
+            }
+            *dst = oct;
+            pitch_on |= oct != 0.0;
+        }
+        let mut c = *c_base;
+        c.lfo_depths = m.lfo_depths;
+        c.lfo_speed = m.lfo_speed;
+        c.lfo_inc = if m.lfo_speed == p.lfo_speed.1 {
+            lfo_inc(p.lfo_hz, c.rate)
+        } else {
+            lfo_inc(laws::lfo_hz(p.lfo_speed.0, i32::from(m.lfo_speed)) as f32, c.rate)
+        };
+        c.op_pitch = pitch_on.then_some(&op_pitch);
+        let mut p_copy;
+        let p_ref =
+            if p.key_kern && (kt.pan != 0 || kt.lfo_filter != 0 || kt.feedback != 0 || kt.op_form != [[0; 3]; OPS]) {
+                p_copy = *p;
+                if kt.pan != 0 {
+                    p_copy.filter.set_box_pan(all.pan);
+                }
+                if kt.lfo_filter != 0 && p_copy.filter.lfo_route() {
+                    let depth = boxes::lfo_value(p_copy.sound.get(Common::LfoFilterDepth as usize), all.lfo_filter);
+                    p_copy.filter.set_lfo_depth(depth);
+                }
+                if kt.feedback != 0 {
+                    let fb = i32::from(p_copy.sound.get(Common::Feedback as usize))
+                        .clamp(0, 7)
+                        .saturating_add(all.feedback)
+                        .clamp(0, 7);
+                    p_copy.feedback = fb as u8;
+                    p_copy.fbk = p_copy.slfo_fbk.get(fb as usize).copied().unwrap_or(p_copy.fbk);
+                }
+                if kt.op_form != [[0; 3]; OPS] {
+                    let waves = core::array::from_fn(|op| {
+                        let (f, sk, n) = p_copy.forms.get(op).copied().unwrap_or((0, 0, 0));
+                        let [df, ds, dn] = all.op_form.get(op).copied().unwrap_or([0; 3]);
+                        Wave::new(
+                            i32::from(f).saturating_add(df).clamp(0, 6),
+                            i32::from(sk).saturating_add(ds).clamp(0, 7),
+                            i32::from(n).saturating_add(dn).clamp(0, 99),
+                        )
+                    });
+                    p_copy.plan = p_copy.plan.with_waves(waves);
+                }
+                &p_copy
+            } else {
+                p
+            };
+        let o = match &mut out {
+            Out::Mono(buf) => Out::Mono(buf),
+            Out::Pan(l, r) => Out::Pan(l, r),
+        };
+        step::<1, scalar::F<1>>(&mut one, p_ref, &c, clock, end, o, y1, sv, m.on.then_some(&m));
+        if one.used & 1 == 0 {
+            lane.free(s);
+            if let Some(ps) = pat.get_mut(s) {
+                *ps = 0;
+            }
+            *dirty &= !bit(s);
+        } else {
+            lane.copy_slot(&one, 0, s);
+        }
+    }
+    lane.bend = c_base.bend;
+    lane.jump = false;
+    *dirty = 0;
+}
+
 #[allow(clippy::too_many_arguments)]
 fn step<const L: usize, V: F4<L>>(
     lane: &mut Lane,
@@ -7559,5 +8001,190 @@ mod tests {
             .zip(b.as_flattened())
             .all(|(x, y)| x.to_bits() == y.to_bits()));
         assert_eq!(e.cost(0), carrier(1, "").plan.cost());
+    }
+
+    /// Key controller sets 1-4 (per-key polyphonic aftertouch) in the engine: pitch linearity,
+    /// per-key isolation inside one lane, level raise/lower, operator switch gating, operator
+    /// frequency, pan, bipolar rest offset, pre-key-on reset, channel pressure isolation,
+    /// stacking with regular boxes, and returning to pressure 0.
+    #[test]
+    fn key_controller_sets_in_the_engine() {
+        let measure = |e: &mut Engine, blocks: usize| -> (f64, f64, f64) {
+            let mut left = Vec::with_capacity(blocks * BLOCK);
+            let mut right = Vec::with_capacity(blocks * BLOCK);
+            for _ in 0..blocks {
+                let mut buf = [[0.0; BLOCK]; 2];
+                e.render::<Native>(&mut buf, &mut |_| {});
+                left.extend_from_slice(&buf[0]);
+                right.extend_from_slice(&buf[1]);
+            }
+            let rms = |s: &[f32]| (s.iter().map(|&v| f64::from(v) * f64::from(v)).sum::<f64>() / s.len() as f64).sqrt();
+            let zc: Vec<f64> = left
+                .windows(2)
+                .enumerate()
+                .filter(|&(_, w)| w[0] <= 0.0 && w[1] > 0.0)
+                .map(|(i, w)| i as f64 + f64::from(w[0]) / f64::from(w[0] - w[1]))
+                .collect();
+            let hz = if zc.len() >= 2 {
+                (zc.len() - 1) as f64 * RATE / (zc[zc.len() - 1] - zc[0])
+            } else {
+                0.0
+            };
+            (rms(&left), rms(&right), hz)
+        };
+        let goertzel = |s: &[f32], f: f64| -> f64 {
+            let w = 2.0 * core::f64::consts::PI * f / RATE;
+            let c = 2.0 * w.cos();
+            let (mut s1, mut s2) = (0.0, 0.0);
+            for &v in s {
+                let s0 = f64::from(v) + c * s1 - s2;
+                (s2, s1) = (s1, s0);
+            }
+            (s1 * s1 + s2 * s2 - c * s1 * s2).max(0.0).sqrt() / s.len() as f64
+        };
+        let cents = |f: f64, f0: f64| 1200.0 * (f / f0).log2();
+        let sustain =
+            "portamento=0 op1.eg_time_attack=0 op1.eg_level_attack=99 op1.eg_level_decay1=99 op1.eg_level_decay2=99";
+
+        // 1. Pitch linearity + return to 0 + channel pressure ignored
+        let mut e = engine(&carrier(1, &format!("{sustain} key_box1_dst=1 key_box1_ratio=16")));
+        e.note_on(0, 1, 60, 100.0, &mut |_| {});
+        let (_, _, f0) = measure(&mut e, 8);
+        e.control(0, PRESSURE, 127);
+        let (_, _, f_at) = measure(&mut e, 8);
+        assert!(
+            cents(f_at, f0).abs() < 0.2,
+            "channel pressure moved key box: {f_at} vs {f0}"
+        );
+        for (p, want) in [(32, 512.0), (64, 1024.0), (96, 1544.0), (127, 2048.0), (0, 0.0)] {
+            e.key_pressure(0, 60, p);
+            let _ = measure(&mut e, 2);
+            let (_, _, f) = measure(&mut e, 16);
+            assert!(
+                (cents(f, f0) - want).abs() < 2.0,
+                "pitch p={p}: {} cents vs {want}",
+                cents(f, f0)
+            );
+        }
+
+        // 2. Per-key isolation (note 60 and note 72 in the same lane)
+        let mut e = engine(&carrier(1, &format!("{sustain} key_box1_dst=1 key_box1_ratio=8")));
+        e.note_on(0, 1, 60, 100.0, &mut |_| {});
+        e.note_on(0, 2, 72, 100.0, &mut |_| {});
+        let _ = measure(&mut e, 4);
+        e.key_pressure(0, 60, 127);
+        let _ = measure(&mut e, 4);
+        let mut buf_l = Vec::new();
+        for _ in 0..32 {
+            let mut b = [[0.0; BLOCK]; 2];
+            e.render::<Native>(&mut b, &mut |_| {});
+            buf_l.extend_from_slice(&b[0]);
+        }
+        let f72 = f0 * 2.0;
+        let f60_up = f0 * 2.0f64.powf(1024.0 / 1200.0);
+        assert!(
+            goertzel(&buf_l, f60_up) > goertzel(&buf_l, f0) * 10.0,
+            "note 60 did not move up: f0={} f60_up={} f72={} f72_up={} inc={:?} base={:?}",
+            goertzel(&buf_l, f0),
+            goertzel(&buf_l, f60_up),
+            goertzel(&buf_l, f72),
+            goertzel(&buf_l, f72 * 2.0f64.powf(1024.0 / 1200.0)),
+            e.lanes[0].inc[0].map(|x| x as f64 * RATE / 4_294_967_296.0),
+            e.lanes[0].pt.base[0].map(|x| x as f64 * RATE / 4_294_967_296.0),
+        );
+        assert!(
+            goertzel(&buf_l, f72) > goertzel(&buf_l, f72 * 2.0f64.powf(1024.0 / 1200.0)) * 10.0,
+            "note 72 moved"
+        );
+
+        // 3. Level raising from 50 (+48 -> 98) verifies reach headroom
+        let mut e = engine(&carrier(
+            1,
+            &format!("{sustain} op1.level=50 key_box1_dst=26 key_box1_ratio=32"),
+        ));
+        e.note_on(0, 1, 60, 100.0, &mut |_| {});
+        let (l0, _, _) = measure(&mut e, 4);
+        e.key_pressure(0, 60, 127);
+        let _ = measure(&mut e, 2);
+        let (l1, _, _) = measure(&mut e, 4);
+        let db = 20.0 * (l1 / l0).log10();
+        assert!((db - 36.96).abs() < 1.5, "level raise: {db} dB");
+
+        // 4. Operator switch off suppresses dest 26
+        let mut e = engine(&carrier(
+            1,
+            &format!("{sustain} key_box1_dst=26 key_box1_ratio=-32 op1.key_ctrl_set1=0"),
+        ));
+        e.note_on(0, 1, 60, 100.0, &mut |_| {});
+        let _ = measure(&mut e, 2);
+        let (l0, _, _) = measure(&mut e, 32);
+        e.key_pressure(0, 60, 127);
+        let _ = measure(&mut e, 2);
+        let (l1, _, _) = measure(&mut e, 32);
+        assert!(
+            (20.0 * (l1 / l0).log10()).abs() < 0.2,
+            "op switch did not block: {} dB",
+            20.0 * (l1 / l0).log10()
+        );
+
+        // 5. Operator frequency (dest 20, ratio +16, pitch_ctrl_sens=7): +900 cents
+        let mut e = engine(&carrier(
+            1,
+            &format!("{sustain} op1.pitch_ctrl_sens=7 key_box1_dst=20 key_box1_ratio=16"),
+        ));
+        e.note_on(0, 1, 60, 100.0, &mut |_| {});
+        e.key_pressure(0, 60, 127);
+        let _ = measure(&mut e, 2);
+        let (_, _, f) = measure(&mut e, 16);
+        assert!((cents(f, f0) - 900.0).abs() < 2.0, "op freq: {} c", cents(f, f0));
+
+        // 6. Pan (dest 12, ratio +64): shifts hard right
+        let mut e = engine(&carrier(1, &format!("{sustain} key_box1_dst=12 key_box1_ratio=64")));
+        e.note_on(0, 1, 60, 100.0, &mut |_| {});
+        let (l0, r0, _) = measure(&mut e, 4);
+        assert!((l0 - r0).abs() < 1e-4, "not centered before pressure");
+        e.key_pressure(0, 60, 127);
+        let _ = measure(&mut e, 4);
+        let (l1, r1, _) = measure(&mut e, 4);
+        assert!(r1 > l1 * 100.0, "did not pan right: L={l1} R={r1}");
+
+        // 7. Bipolar shifts pitch at pressure 0
+        let mut e = engine(&carrier(
+            1,
+            &format!("{sustain} key_box1_dst=1 key_box1_ratio=8 key_box1_pol=1"),
+        ));
+        e.note_on(0, 1, 60, 100.0, &mut |_| {});
+        let _ = measure(&mut e, 2);
+        let (_, _, fb) = measure(&mut e, 16);
+        assert!((cents(fb, f0) + 512.0).abs() < 2.0, "bipolar rest: {} c", cents(fb, f0));
+
+        // 8. Pre-key-on pressure is ignored
+        let mut e = engine(&carrier(1, &format!("{sustain} key_box1_dst=1 key_box1_ratio=8")));
+        e.key_pressure(0, 60, 127);
+        e.note_on(0, 1, 60, 100.0, &mut |_| {});
+        let (_, _, fp) = measure(&mut e, 16);
+        assert!(cents(fp, f0).abs() < 1.0, "pre-key-on leaked: {} c", cents(fp, f0));
+
+        // 9. Stacking box1 (CC 1) + key_box1 (poly aftertouch)
+        let mut e = engine(&carrier(
+            1,
+            &format!("{sustain} box1_src=1 box1_dst=54 box1_ratio=8 key_box1_dst=1 key_box1_ratio=8"),
+        ));
+        e.note_on(0, 1, 60, 100.0, &mut |_| {});
+        e.control(0, 1, 127);
+        e.key_pressure(0, 60, 127);
+        let _ = measure(&mut e, 2);
+        let (_, _, fs) = measure(&mut e, 16);
+        assert!((cents(fs, f0) - 2048.0).abs() < 2.0, "stack: {} c", cents(fs, f0));
+
+        // 10. Coverage report: key_ctrl_set and played key_box covered, unsupported dest reported
+        let mut n = 0;
+        let ok = Sound::from_text("fm-sound/1\nkey_box1_dst=1 key_box1_ratio=16 op1.key_ctrl_set1=0\n").unwrap();
+        crate::coverage::not_covered(&ok, |_, _, _| n += 1);
+        assert_eq!(n, 0);
+        let bad = Sound::from_text("fm-sound/1\nkey_box1_dst=2 key_box1_ratio=16\n").unwrap();
+        let mut got = Vec::new();
+        crate::coverage::not_covered(&bad, |p, v, _| got.push((p.id, v)));
+        assert_eq!(got, vec![(600, 2)]);
     }
 }

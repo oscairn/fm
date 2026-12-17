@@ -194,6 +194,13 @@ controller sets, the user and library micro tuning tables (scales 13 and up).
 | `boxN_curve` | 305 + 8 (N - 1) | played | 0 to 31 (0) | as boxN_bank |
 | `boxN_p1` | 306 + 8 (N - 1) | played | 0 to 127 (5) | as boxN_bank |
 | `boxN_p2` | 307 + 8 (N - 1) | played | 0 to 127 (0) | as boxN_bank |
+| `key_boxN_dst` | 600 + 7 (N - 1) | played | 0 to 58 (0) | the destination of key controller set N (1-4), driven by per-key polyphonic aftertouch (MIDI 0xAn, reset to 0 on note-on; channel pressure 0xDn does not drive it and 0xAn does not drive box source 2). Uses the reference's key-controller destination numbering (0: off): 1 part pitch (8192 cents), 12 pan (128), 13 voice LFO speed (100, or 415 extended), 14-16 voice LFO pitch/amp/filter depth (100), 17 cutoff (1024), 18 resonance (128), 19 feedback (7), 20 operator frequency (3600 cents times pitch_ctrl_sens / 7), 21 form (6), 22 skirt (7), 23 spectral resonance (99), 24 detune (15), 25 operator level offset (96 times level_ctrl_sens / 7, lowering only), 26 operator output level (96). Shares the controller boxes' source map, curve table, polarity, ratio and summing laws, evaluated per voice (measured 2026-12-17: pitch at pressure 0/1/32/64/96/127 within 0.8 cent; bipolar at 0/64/127 within 0.8 cent; per-key isolation; operator level -37.0 dB down / +37.0 dB up; operator frequency +449.9 / +899.8 cents; EG level offset matches box 111 within 0.1 dB at sensitivity 7; pan, cutoff, detune, form, LFO pitch depth, curve type 1 p1 7, stacking with box1 and across sets, and pre-key-on reset to 0). Other destinations (other engine types) are reported |
+| `key_boxN_ratio` | 601 + 7 (N - 1) | played | -128 to 127 (0) | as boxN_ratio, applied to per-key polyphonic aftertouch |
+| `key_boxN_pol` | 602 + 7 (N - 1) | played | 0 to 1 (0) | as boxN_pol (0 unipolar, 1 bipolar) |
+| `key_boxN_bank` | 603 + 7 (N - 1) | played | 0 to 25 (0) | as boxN_bank (measured 2026-12-17 on bank 0 type 1 parameter 7: matches the controller box curve table within 0.5 cent at pressure 32/64/96/127) |
+| `key_boxN_curve` | 604 + 7 (N - 1) | played | 0 to 31 (0) | as key_boxN_bank |
+| `key_boxN_p1` | 605 + 7 (N - 1) | played | 0 to 127 (5) | as key_boxN_bank |
+| `key_boxN_p2` | 606 + 7 (N - 1) | played | 0 to 127 (0) | as key_boxN_bank |
 | `opN.ctrl_set1` | 1000 + 100 op + 0 | played | 0 to 1 (1) | whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | `opN.ctrl_set2` | 1000 + 100 op + 1 | played | 0 to 1 (1) | whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | `opN.ctrl_set3` | 1000 + 100 op + 2 | played | 0 to 1 (1) | whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
@@ -226,10 +233,10 @@ controller sets, the user and library micro tuning tables (scales 13 and up).
 | `opN.ctrl_set30` | 1000 + 100 op + 29 | played | 0 to 1 (1) | whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | `opN.ctrl_set31` | 1000 + 100 op + 30 | played | 0 to 1 (1) | whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
 | `opN.ctrl_set32` | 1000 + 100 op + 31 | played | 0 to 1 (1) | whether controller box N reaches the operator's level or frequency (destinations 106, 105) |
-| `opN.key_ctrl_set1` | 1000 + 100 op + 32 | M7 (controllers, tuning) | 0 to 1 (1) | the key controller boxes are not in the sound format |
-| `opN.key_ctrl_set2` | 1000 + 100 op + 33 | M7 (controllers, tuning) | 0 to 1 (1) | as key_ctrl_set1 |
-| `opN.key_ctrl_set3` | 1000 + 100 op + 34 | M7 (controllers, tuning) | 0 to 1 (1) | as key_ctrl_set1 |
-| `opN.key_ctrl_set4` | 1000 + 100 op + 35 | M7 (controllers, tuning) | 0 to 1 (1) | as key_ctrl_set1 |
+| `opN.key_ctrl_set1` | 1000 + 100 op + 32 | played | 0 to 1 (1) | whether key controller box 1 (`key_box1_*`) reaches the operator's per-operator destinations (20-26) |
+| `opN.key_ctrl_set2` | 1000 + 100 op + 33 | played | 0 to 1 (1) | as key_ctrl_set1, key controller box 2 |
+| `opN.key_ctrl_set3` | 1000 + 100 op + 34 | played | 0 to 1 (1) | as key_ctrl_set1, key controller box 3 |
+| `opN.key_ctrl_set4` | 1000 + 100 op + 35 | played | 0 to 1 (1) | as key_ctrl_set1, key controller box 4 |
 | `opN.slfo_box1` | 1000 + 100 op + 36 | played | 0 to 1 (1) | off: the sound LFO's destination 1 does not reach the operator (its operator destinations only); the engine (test) |
 | `opN.slfo_box2` | 1000 + 100 op + 37 | played | 0 to 1 (1) | as opN.slfo_box1, destination 2 |
 | `opN.slfo_box3` | 1000 + 100 op + 38 | played | 0 to 1 (1) | as opN.slfo_box1, destination 3 |
