@@ -1154,6 +1154,18 @@
    "elements": [
     {
      "element": "label",
+     "text": "Model"
+    },
+    {
+     "element": "item-picker",
+     "id": "model",
+     "type": "org.oscairn.fm.model",
+     "label": "Model",
+     "none": "Oscairn",
+     "maxVersion": 1
+    },
+    {
+     "element": "label",
      "text": "Voice"
     },
     {

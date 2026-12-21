@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The FM model file: kind `org.oscairn.fm/model`, version 1 (`docs/models.md`).
+//! FM model items: type `org.oscairn.fm.model`, version 1 (RFC 0052, `docs/models.md`).
 //!
-//! A model file is one JSON object. `docs/models.md` describes it and `docs/model.schema.json`
-//! is its schema. A file is untrusted input, so the reader checks everything before the engine
-//! sees it: the kind and version, every field's type, range and length, and it refuses any
-//! unknown field. A field the file leaves out takes the built-in `Neutral` model's value, so a
-//! file written before a field existed still loads.
+//! A model item is a `<name>.ofm-model` folder holding `model.json` (`docs/model.schema.json`);
+//! legacy flat `.json` files of kind `org.oscairn.fm/model` are also accepted for backward
+//! compatibility. A file is untrusted input, so the reader checks everything before the engine
+//! sees it: symlinks, size, format/kind, version, every field's type, range and length, and it
+//! refuses any unknown field. A field the file leaves out takes the built-in `Oscairn` model's
+//! value, so a file written before a field existed still loads.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -15,22 +16,48 @@ use fm_core::model::{Model, CARRIER_LEVEL_KNOTS, FEEDBACK_LEVELS, MODULATOR_LEVE
 
 use crate::json::{self, Value};
 
-/// The kind every FM model file declares.
+/// The RFC 0052 item type and format every FM model document declares.
+pub const FORMAT: &str = "org.oscairn.fm.model";
+/// The folder suffix of an FM model item and the name of its document.
+pub const FOLDER_SUFFIX: &str = ".ofm-model";
+pub const DOCUMENT: &str = "model.json";
+/// The legacy flat-file kind accepted for backward compatibility.
 pub const KIND: &str = "org.oscairn.fm/model";
 /// The format version this reader reads.
 pub const VERSION: u64 = 1;
 /// The largest file the reader opens (1 MiB).
 pub const MAX_FILE_BYTES: usize = 1 << 20;
-/// Maximum number of models listed by an instance, including the built-in `Neutral` model.
+/// Maximum number of models listed by an instance, including the built-in `Oscairn` model.
 pub const MAX_MODELS: usize = 64;
 
 /// The id of the built-in model, always present at index 0 with zero files installed.
 pub const BUILT_IN_ID: &str = "org.oscairn.fm.neutral";
 /// The display name of the built-in model.
-pub const BUILT_IN_NAME: &str = "Neutral";
+pub const BUILT_IN_NAME: &str = "Oscairn";
 
-/// Every field a model file may have, in the order `docs/models.md` lists them.
-pub const FIELDS: [&str; 18] = [
+/// Every allowed top-level field of an RFC 0052 FM model item document, in the order
+/// `docs/models.md` lists them.
+pub const FIELDS: [&str; 16] = [
+    "format",
+    "version",
+    "info",
+    "carrier_full_dbfs",
+    "carrier_level_db",
+    "modulator_level_db",
+    "feedback_scale",
+    "carrier_feedback",
+    "attack_time_scale",
+    "decay_time_scale",
+    "release_time_scale",
+    "attack_over_db",
+    "attack_start_db",
+    "velocity_scale",
+    "filter_cutoff_offset_cents",
+    "filter_resonance_scale",
+];
+
+/// Every allowed top-level field of a legacy flat FM model file (`kind: "org.oscairn.fm/model"`).
+const LEGACY_FIELDS: [&str; 18] = [
     "kind",
     "version",
     "id",
@@ -51,7 +78,20 @@ pub const FIELDS: [&str; 18] = [
     "filter_resonance_scale",
 ];
 
-/// A validated model read from a file (or the built-in `Neutral` model).
+/// Allowed members of an RFC 0052 document's `info` block.
+const INFO_FIELDS: [&str; 9] = [
+    "id",
+    "name",
+    "description",
+    "tags",
+    "color",
+    "revision",
+    "parent",
+    "hash",
+    "origin",
+];
+
+/// A validated model read from a file (or the built-in `Oscairn` model).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadedModel {
     pub id: String,
@@ -60,7 +100,7 @@ pub struct LoadedModel {
 }
 
 impl LoadedModel {
-    /// The built-in `Neutral` model.
+    /// The built-in `Oscairn` model.
     pub fn built_in() -> LoadedModel {
         LoadedModel {
             id: BUILT_IN_ID.into(),
@@ -70,12 +110,25 @@ impl LoadedModel {
     }
 }
 
-/// One model an instance lists: the built-in one (`path: None`) or a file's (`path: Some(...)`).
+/// One model an instance lists: the built-in one (`path: None`) or a file/item folder's
+/// (`path: Some(...)`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub id: String,
     pub name: String,
+    pub sha256: String,
     pub path: Option<PathBuf>,
+}
+
+impl Listed {
+    pub fn built_in() -> Listed {
+        Listed {
+            id: BUILT_IN_ID.into(),
+            name: BUILT_IN_NAME.into(),
+            sha256: String::new(),
+            path: None,
+        }
+    }
 }
 
 /// Whether `id` is a valid model identifier (1..=128 ASCII chars in `A-Z`, `a-z`, `0-9`, `.`,
@@ -88,27 +141,31 @@ pub fn is_valid_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
-/// The models in `folders`: the built-in `Neutral` model first (index 0), then every valid `.json`
-/// file found across `folders`, deduplicated by `id` (keeping the first seen) and sorted by `id`,
-/// at most `MAX_MODELS` in all. A file the reader refuses, or whose id an earlier model already
-/// has, is left out and its reason pushed to `refused`. Missing folders are skipped.
+/// The models in `folders`: the built-in `Oscairn` model first (index 0), then every valid
+/// `<name>.ofm-model/model.json` folder or legacy flat `.json` file found across `folders`,
+/// deduplicated by `id` (keeping the first seen) and sorted by `id`, at most `MAX_MODELS` in all.
+/// A file the reader refuses, or whose id an earlier model already has, is left out and its reason
+/// pushed to `refused`. Missing folders are skipped.
 pub fn list(folders: &[PathBuf], refused: &mut Vec<String>) -> Vec<Listed> {
-    let mut out = vec![Listed {
-        id: BUILT_IN_ID.into(),
-        name: BUILT_IN_NAME.into(),
-        path: None,
-    }];
+    let mut out = vec![Listed::built_in()];
     let mut discovered: Vec<Listed> = Vec::new();
     for folder in folders {
         let Ok(entries) = std::fs::read_dir(folder) else {
             continue;
         };
-        let mut files: Vec<PathBuf> = entries
+        let mut candidates: Vec<PathBuf> = entries
             .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .filter(|p| {
+                let is_item_dir = p.is_dir()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(FOLDER_SUFFIX) && n.len() > FOLDER_SUFFIX.len());
+                let is_legacy_json = p.is_file() && p.extension().is_some_and(|x| x == "json");
+                is_item_dir || is_legacy_json
+            })
             .collect();
-        files.sort();
-        for path in files {
+        candidates.sort();
+        for path in candidates {
             match read(&path) {
                 Ok(m) if m.id == BUILT_IN_ID || discovered.iter().any(|l| l.id == m.id) => {
                     refused.push(format!(
@@ -120,6 +177,7 @@ pub fn list(folders: &[PathBuf], refused: &mut Vec<String>) -> Vec<Listed> {
                 Ok(m) => discovered.push(Listed {
                     id: m.id,
                     name: m.name,
+                    sha256: String::new(),
                     path: Some(path),
                 }),
                 Err(e) => refused.push(e),
@@ -142,47 +200,50 @@ pub fn list(folders: &[PathBuf], refused: &mut Vec<String>) -> Vec<Listed> {
     out
 }
 
-/// Read and check the model file at `path`. The error names the file and what is wrong with it.
+/// Read and check the model item folder (`<name>.ofm-model`) or document file at `path`.
+/// Refuses symlinks. The error names the path and what is wrong with it.
 pub fn read(path: &Path) -> Result<LoadedModel, String> {
-    let fail = |e: String| format!("{}: {e}", path.display());
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_FILE_BYTES as u64 + 1).read_to_string(&mut text))
-        .map_err(|e| fail(e.to_string()))?;
-    if text.len() > MAX_FILE_BYTES {
-        return Err(fail(format!("larger than {MAX_FILE_BYTES} bytes")));
+    let fail = |p: &Path, e: String| format!("{}: {e}", p.display());
+    let meta = std::fs::symlink_metadata(path).map_err(|e| fail(path, e.to_string()))?;
+    if meta.file_type().is_symlink() {
+        return Err(fail(path, "symlinks are not allowed".into()));
     }
-    parse(&text).map_err(fail)
+    let doc_path = if meta.is_dir() {
+        let p = path.join(DOCUMENT);
+        let dmeta = std::fs::symlink_metadata(&p).map_err(|e| fail(&p, e.to_string()))?;
+        if dmeta.file_type().is_symlink() {
+            return Err(fail(&p, "symlinks are not allowed".into()));
+        }
+        p
+    } else {
+        path.to_path_buf()
+    };
+    let mut text = String::new();
+    std::fs::File::open(&doc_path)
+        .and_then(|f| f.take(MAX_FILE_BYTES as u64 + 1).read_to_string(&mut text))
+        .map_err(|e| fail(&doc_path, e.to_string()))?;
+    if text.len() > MAX_FILE_BYTES {
+        return Err(fail(&doc_path, format!("larger than {MAX_FILE_BYTES} bytes")));
+    }
+    parse(&text).map_err(|e| fail(&doc_path, e))
 }
 
-/// Check a model file's JSON text and build its [`LoadedModel`].
+/// Check a model file's JSON text (RFC 0052 `org.oscairn.fm.model` or legacy `org.oscairn.fm/model`)
+/// and build its [`LoadedModel`].
 pub fn parse(text: &str) -> Result<LoadedModel, String> {
     if text.len() > MAX_FILE_BYTES {
         return Err(format!("larger than {MAX_FILE_BYTES} bytes"));
     }
     let root = json::parse(text).map_err(|e| format!("not valid JSON: {e}"))?;
     let obj = root.as_object().ok_or("not a JSON object")?;
-    if let Some(key) = obj.keys().find(|k| !FIELDS.contains(&k.as_str())) {
-        return Err(format!("unknown field `{key}`"));
-    }
-    match obj.get("kind") {
-        Some(Value::String(k)) if k == KIND => {}
-        Some(other) => return Err(format!("kind is {other}, not \"{KIND}\": not an FM model")),
-        None => return Err(format!("no `kind`: an FM model says \"kind\": \"{KIND}\"")),
-    }
-    match obj.get("version") {
-        Some(v) if v.as_u64() == Some(VERSION) => {}
-        Some(v) => return Err(format!("version {v}: this FM plugin reads version {VERSION}")),
-        None => return Err("no `version`".into()),
-    }
-    let id = text_field(obj, "id", 128)?.ok_or("no `id`")?;
-    if !is_valid_id(&id) {
-        return Err(format!(
-            "`id` {id:?} has a character other than A-Z, a-z, 0-9, '.', '-' and '_'"
-        ));
-    }
-    let name = text_field(obj, "name", 64)?.ok_or("no `name`")?;
-    text_field(obj, "notes", 4096)?;
+
+    let (id, name) = if obj.contains_key("format") {
+        parse_rfc52_header(obj)?
+    } else if obj.contains_key("kind") {
+        parse_legacy_header(obj)?
+    } else {
+        return Err(format!("no `format`: an FM model says \"format\": \"{FORMAT}\""));
+    };
 
     let mut m = Model::neutral();
     if let Some(x) = obj.get("carrier_full_dbfs") {
@@ -238,6 +299,85 @@ pub fn parse(text: &str) -> Result<LoadedModel, String> {
     Ok(LoadedModel { id, name, model: m })
 }
 
+fn parse_rfc52_header(obj: &BTreeMap<String, Value>) -> Result<(String, String), String> {
+    if let Some(key) = obj.keys().find(|k| !FIELDS.contains(&k.as_str())) {
+        return Err(format!("unknown field `{key}`"));
+    }
+    match obj.get("format") {
+        Some(Value::String(k)) if k == FORMAT => {}
+        Some(other) => return Err(format!("format is {other}, not \"{FORMAT}\": not an FM model")),
+        None => return Err(format!("no `format`: an FM model says \"format\": \"{FORMAT}\"")),
+    }
+    match obj.get("version") {
+        Some(v) if v.as_u64() == Some(VERSION) => {}
+        Some(v) => return Err(format!("version {v}: this FM plugin reads version {VERSION}")),
+        None => return Err("no `version`".into()),
+    }
+    let info = obj.get("info").and_then(Value::as_object).ok_or("no `info` object")?;
+    if let Some(key) = info.keys().find(|k| !INFO_FIELDS.contains(&k.as_str())) {
+        return Err(format!("unknown field `info.{key}`"));
+    }
+    let id = text_field(info, "id", 128)?.ok_or("no `info.id`")?;
+    if !is_valid_id(&id) {
+        return Err(format!(
+            "`info.id` {id:?} has a character other than A-Z, a-z, 0-9, '.', '-' and '_'"
+        ));
+    }
+    let name = text_field(info, "name", 256)?.ok_or("no `info.name`")?;
+    if let Some(d) = info.get("description") {
+        let s = d.as_str().ok_or("`info.description` is not a string")?;
+        if s.len() > 4096 {
+            return Err(format!("`info.description` is {} bytes: at most 4096", s.len()));
+        }
+    }
+    if let Some(tags) = info.get("tags") {
+        let a = tags.as_array().ok_or("`info.tags` is not an array")?;
+        for (i, t) in a.iter().enumerate() {
+            if t.as_str().is_none() {
+                return Err(format!("`info.tags[{i}]` is not a string"));
+            }
+        }
+    }
+    for key in ["color", "revision", "parent", "hash"] {
+        if let Some(v) = info.get(key) {
+            if v.as_str().is_none() {
+                return Err(format!("`info.{key}` is not a string"));
+            }
+        }
+    }
+    if let Some(origin) = info.get("origin") {
+        if !matches!(origin, Value::Null | Value::Object(_)) {
+            return Err("`info.origin` is not null or an object".into());
+        }
+    }
+    Ok((id, name))
+}
+
+fn parse_legacy_header(obj: &BTreeMap<String, Value>) -> Result<(String, String), String> {
+    if let Some(key) = obj.keys().find(|k| !LEGACY_FIELDS.contains(&k.as_str())) {
+        return Err(format!("unknown field `{key}`"));
+    }
+    match obj.get("kind") {
+        Some(Value::String(k)) if k == KIND => {}
+        Some(other) => return Err(format!("kind is {other}, not \"{KIND}\": not an FM model")),
+        None => return Err(format!("no `kind`: an FM model says \"kind\": \"{KIND}\"")),
+    }
+    match obj.get("version") {
+        Some(v) if v.as_u64() == Some(VERSION) => {}
+        Some(v) => return Err(format!("version {v}: this FM plugin reads version {VERSION}")),
+        None => return Err("no `version`".into()),
+    }
+    let id = text_field(obj, "id", 128)?.ok_or("no `id`")?;
+    if !is_valid_id(&id) {
+        return Err(format!(
+            "`id` {id:?} has a character other than A-Z, a-z, 0-9, '.', '-' and '_'"
+        ));
+    }
+    let name = text_field(obj, "name", 64)?.ok_or("no `name`")?;
+    text_field(obj, "notes", 4096)?;
+    Ok((id, name))
+}
+
 fn text_field(obj: &BTreeMap<String, Value>, key: &str, max: usize) -> Result<Option<String>, String> {
     let Some(x) = obj.get(key) else {
         return Ok(None);
@@ -287,11 +427,12 @@ fn check_non_decreasing(a: &[f64], at: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const MINIMAL: &str =
+    const MINIMAL: &str = r#"{"format": "org.oscairn.fm.model", "version": 1, "info": {"id": "com.example.fm.test", "name": "Test", "description": "", "tags": [], "color": "", "revision": "", "parent": "", "hash": "", "origin": null}}"#;
+    const MINIMAL_LEGACY: &str =
         r#"{"kind": "org.oscairn.fm/model", "version": 1, "id": "com.example.fm.test", "name": "Test"}"#;
 
     fn with(extra: &str) -> String {
-        format!("{}, {extra}}}", MINIMAL.trim_end_matches('}'))
+        format!("{}, {extra}}}", MINIMAL.strip_suffix('}').unwrap())
     }
 
     #[test]
@@ -299,6 +440,9 @@ mod tests {
         let m = parse(MINIMAL).unwrap();
         assert_eq!((m.id.as_str(), m.name.as_str()), ("com.example.fm.test", "Test"));
         assert_eq!(m.model, Model::neutral());
+
+        let leg = parse(MINIMAL_LEGACY).unwrap();
+        assert_eq!(leg, m);
     }
 
     #[test]
@@ -312,7 +456,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join(", ");
         let text = with(&format!(
-            r#""notes": "custom model", "carrier_full_dbfs": -12.0, "carrier_level_db": [{carrier}],
+            r#""carrier_full_dbfs": -12.0, "carrier_level_db": [{carrier}],
             "modulator_level_db": [{modulator}], "feedback_scale": 1.5,
             "carrier_feedback": [1.0, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
             "attack_time_scale": 0.5, "decay_time_scale": 1.25, "release_time_scale": 2.0,
@@ -352,11 +496,15 @@ mod tests {
             ("[]".to_string(), "not a JSON object"),
             ("{".to_string(), "not valid JSON"),
             (
-                MINIMAL.replace("org.oscairn.fm/model", "org.oscairn.organ/voicing"),
+                MINIMAL.replace("org.oscairn.fm.model", "org.oscairn.organ.voicing"),
+                "not an FM model",
+            ),
+            (
+                MINIMAL_LEGACY.replace("org.oscairn.fm/model", "org.oscairn.organ/voicing"),
                 "not an FM model",
             ),
             (MINIMAL.replace(r#""version": 1"#, r#""version": 2"#), "reads version 1"),
-            (MINIMAL.replace(r#", "id": "com.example.fm.test""#, ""), "no `id`"),
+            (MINIMAL.replace(r#""id": "com.example.fm.test", "#, ""), "no `info.id`"),
             (MINIMAL.replace("com.example.fm.test", "bad/id"), "has a character"),
             (with(r#""colour": 1"#), "unknown field `colour`"),
             (with(r#""carrier_full_dbfs": 1"#), "-48 to 0"),
@@ -384,7 +532,7 @@ mod tests {
                 Err(e) => assert!(e.contains(want), "{text}: {e:?} does not say {want:?}"),
             }
         }
-        let control = r#"{"kind": "org.oscairn.fm/model", "version": 1, "id": "x.y", "name": "a\u0007b"}"#;
+        let control = r#"{"format": "org.oscairn.fm.model", "version": 1, "info": {"id": "x.y", "name": "a\u0007b"}}"#;
         assert!(parse(control).err().unwrap().contains("control character"));
         let big = format!("{}{}", MINIMAL, " ".repeat(MAX_FILE_BYTES));
         assert!(parse(&big).err().unwrap().contains("larger than"));

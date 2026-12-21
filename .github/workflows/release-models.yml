@@ -1,0 +1,110 @@
+name: Release Models
+
+on:
+  push:
+    tags:
+      - 'yamaha-v*'
+  pull_request:
+    paths:
+      - 'tools/release/**'
+      - '.github/workflows/release-models.yml'
+      - 'Models-Yamaha/**'
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Model package to build (yamaha)'
+        type: choice
+        options:
+          - yamaha
+        default: yamaha
+      version:
+        description: 'Release version for workflow_dispatch (X.Y.Z)'
+        type: string
+        default: '0.1.0'
+      dry_run:
+        description: 'Build and self-check without creating a release; upload files as a workflow artifact'
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # gh release create
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Resolve tag and config
+        id: target
+        env:
+          INPUT_MODEL: ${{ inputs.model }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG="$GITHUB_REF_NAME"
+            case "$TAG" in
+              yamaha-v*) MODEL=yamaha ;;
+              *) echo "Unsupported model tag: $TAG" >&2; exit 1 ;;
+            esac
+          else
+            MODEL="${INPUT_MODEL:-yamaha}"
+            TAG="${MODEL}-v${INPUT_VERSION:-0.1.0}"
+          fi
+          CONF="tools/release/models/${MODEL}.conf"
+          [ -f "$CONF" ] || { echo "Missing config: $CONF" >&2; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "model=$MODEL" >> "$GITHUB_OUTPUT"
+          echo "conf=$CONF" >> "$GITHUB_OUTPUT"
+      - name: Validate FM model documents
+        run: cargo test --locked --release -p fm-clap --test models
+      - name: Licences
+        env:
+          CONF: ${{ steps.target.outputs.conf }}
+        run: |
+          set -euo pipefail
+          tools/release/licenses.sh dist "$CONF"
+      - name: Manifest and library archive
+        env:
+          TAG: ${{ steps.target.outputs.tag }}
+          CONF: ${{ steps.target.outputs.conf }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/manifest.py --model "$CONF" "$TAG" dist
+      - name: Self-check
+        env:
+          CONF: ${{ steps.target.outputs.conf }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/selfcheck.py --model "$CONF" dist
+      - name: Create release
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.target.outputs.tag }}
+          CONF: ${{ steps.target.outputs.conf }}
+        run: |
+          set -euo pipefail
+          . "$CONF"
+          VERSION="${TAG#${TAG_PREFIX}v}"
+          gh release create "$TAG" \
+            --verify-tag \
+            --title "$TAG" \
+            --notes "Install from the Catalog in Oscairn (official repository), or download the signed package: https://github.com/oscairn/packages/raw/main/packages/$PACKAGE_ID/$VERSION.olib (available once this version is imported)." \
+            "dist/$LIBRARY_FILE" dist/licenses.tar.gz dist/oscairn-release.json
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.dry_run)
+        with:
+          name: model-release-${{ steps.target.outputs.model }}
+          path: |
+            dist/*.zip
+            dist/licenses.tar.gz
+            dist/oscairn-release.json

@@ -1,0 +1,16 @@
+{
+  "format": "oscairn.type",
+  "version": 1,
+  "id": "org.oscairn.fm.model",
+  "name": "FM Model",
+  "plural": "FM Models",
+  "recognize": {
+    "folder": ".ofm-model",
+    "document": "model.json",
+    "format": "org.oscairn.fm.model"
+  },
+  "storage": "managed",
+  "folder": "FMModels",
+  "identity": "id",
+  "fields": []
+}

@@ -2,17 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Write oscairn-release.json (the release manifest) from the files in a dist directory.
 
-    manifest.py <tag> <distdir> [outfile]        outfile: <distdir>/oscairn-release.json
+    manifest.py <tag> <distdir> [outfile]                  plugin release (oscairn.plugin-release)
+    manifest.py --model <conf> <tag> <distdir> [outfile]   model package (oscairn.model-release, kind: models)
 
-<tag> is this repo's release tag, oscairn-vX.Y.Z (upstream v* tags exist, hence the
-prefix; until the packages schema adopts it, source.tag stays the real tag name).
-The version comes from the tag and must equal the version the plugin itself reports
-in its clap_plugin_descriptor_t (version.py) and the CMake project version. The
-builds rows come from every <NAME>-<platform>.clap found in <distdir>. With INIT_FILE
-in release.conf, the init library archive <distdir>/<INIT_FILE> is named in `init` and,
-at the release's version, in `dependencies.packages`. With ASSET_PARTS in release.conf, each
-folder is checked (model-check for Models/) and zipped deterministically as
-<distdir>/<id>-<version>.zip, listed under `assets` and referenced from `plugins[0].assets`.
+Default outfile is <distdir>/oscairn-release.json.
 """
 import datetime
 import json
@@ -120,12 +113,156 @@ def clap_version():
     return f"{v['MAJOR']}.{v['MINOR']}.{v['REVISION']}"
 
 
+def write_deterministic_zip(out, entries):
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        for arcname, full in entries:
+            info = zipfile.ZipInfo(arcname, EPOCH)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            with open(full, 'rb') as f:
+                z.writestr(info, f.read())
+
+
+def pack_example_library(c, dist):
+    """Zip Types/<PACKAGE_ID>/ into an RFC 0050/0052 library part zip for `examples`."""
+    lib_id = c.get('EXAMPLE_LIBRARY_ID', '').strip()
+    if not lib_id:
+        return None
+    version = c['EXAMPLE_LIBRARY_VERSION']
+    name = c['EXAMPLE_LIBRARY_NAME']
+    types_dir = os.path.join(REPO, 'Types', c['PACKAGE_ID'])
+    if not os.path.isdir(types_dir):
+        sys.exit(f'manifest.py: {types_dir} not found')
+    entries = []
+    for dirpath, dirnames, filenames in os.walk(types_dir):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
+        for fn in sorted(filenames):
+            if fn.startswith('.'):
+                continue
+            full = os.path.join(dirpath, fn)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, REPO).replace(os.sep, '/')
+            entries.append((rel, full))
+    entries.sort(key=lambda item: item[0])
+    if not entries:
+        sys.exit(f'manifest.py: {types_dir} has no files')
+    filename = f'{lib_id}-{version}.zip'
+    out = os.path.join(dist, filename)
+    write_deterministic_zip(out, entries)
+    return {
+        'id': lib_id,
+        'version': version,
+        'name': name,
+        'file': filename,
+        'sha256': sha256(out),
+        'size': os.path.getsize(out),
+    }
+
+
+def pack_model_library(dist, c):
+    """Zip c['SOURCE_DIR'] deterministically as <dist>/<LIBRARY_FILE> under <TYPE_FOLDER>/."""
+    root = os.path.join(REPO, c['SOURCE_DIR'])
+    if not os.path.isdir(root):
+        sys.exit(f"manifest.py: model source directory {root} not found")
+    type_folder = c['TYPE_FOLDER'].strip('/')
+    entries = []
+    docs = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
+        for name in sorted(filenames):
+            if name.startswith('.'):
+                continue
+            full = os.path.join(dirpath, name)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, root).replace(os.sep, '/')
+            arcname = f'{type_folder}/{rel}'
+            entries.append((arcname, full))
+            if rel.endswith('/model.json'):
+                docs.append(full)
+    entries.sort(key=lambda item: item[0])
+    if not entries:
+        sys.exit(f"manifest.py: no files found under {root}")
+    if docs:
+        subprocess.run(
+            ['cargo', 'run', '--quiet', '--locked', '--release', '-p', 'fmbench', '--bin', 'model-check', '--'] + docs,
+            cwd=REPO,
+            check=True,
+        )
+    out = os.path.join(dist, c['LIBRARY_FILE'])
+    write_deterministic_zip(out, entries)
+    return {
+        'file': c['LIBRARY_FILE'],
+        'sha256': sha256(out),
+        'size': os.path.getsize(out),
+    }
+
+
+def write_model_manifest(conf_path, tag, dist, out):
+    c = conf(conf_path)
+    m = re.fullmatch(re.escape(c['TAG_PREFIX']) + r'v([0-9]+\.[0-9]+\.[0-9]+)', tag)
+    if not m:
+        sys.exit(f"manifest.py: tag {tag!r} is not {c['TAG_PREFIX']}vX.Y.Z")
+    version = m.group(1)
+
+    license_files = []
+    for pair in c['LICENSE_FILES'].split():
+        path = os.path.join(dist, 'licenses', pair.split('=', 1)[1])
+        if not os.path.isfile(path):
+            sys.exit(f'manifest.py: {path} missing; run tools/release/licenses.sh {dist} {conf_path} first')
+        license_files.append({'file': 'licenses/' + pair.split('=', 1)[1], 'sha256': sha256(path)})
+
+    revision = git('rev-parse', 'HEAD')
+    if not re.fullmatch(r'[0-9a-f]{40}', revision):
+        sys.exit(f'manifest.py: HEAD is not a full commit hash: {revision!r}')
+
+    library = pack_model_library(dist, c)
+    models_for = {'id': c['MODELS_FOR_ID']}
+    if c.get('MODELS_FOR_VERSION'):
+        models_for['version'] = c['MODELS_FOR_VERSION']
+    tags = c.get('TAGS', '').split()
+
+    manifest = {
+        'format': 'oscairn.model-release',
+        'version': 1,
+        'kind': 'models',
+        'package': {
+            'id': c['PACKAGE_ID'],
+            'version': version,
+            'name': c['PACKAGE_NAME'],
+            'summary': c['PACKAGE_SUMMARY'],
+        },
+        'tags': tags,
+        'modelsFor': models_for,
+        'library': library,
+        'source': {'url': c['SOURCE_URL'], 'revision': revision, 'tag': tag},
+        'license': c['LICENSE'],
+        'licenseFiles': license_files,
+    }
+    with open(out, 'w', encoding='utf-8') as f:
+        json.dump(manifest, f, indent=2)
+        f.write('\n')
+    print(f"manifest.py: wrote {out} (model package {c['PACKAGE_ID']} {version}, "
+          f"library {library['file']} {library['size']} bytes, commit {revision[:12]}, "
+          f"built {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d})")
+
+
 def main():
-    if len(sys.argv) not in (3, 4):
-        sys.exit('usage: manifest.py <tag> <distdir> [outfile]')
+    args = sys.argv[1:]
+    if len(args) >= 2 and args[0] == '--model':
+        if len(args) not in (4, 5):
+            sys.exit('usage: manifest.py --model <conf> <tag> <distdir> [outfile]')
+        conf_path, tag, dist = args[1], args[2], args[3]
+        out = args[4] if len(args) == 5 else os.path.join(dist, 'oscairn-release.json')
+        write_model_manifest(conf_path, tag, dist, out)
+        return
+    if len(args) not in (2, 3):
+        sys.exit('usage: manifest.py [--model <conf>] <tag> <distdir> [outfile]')
     c = conf()
-    tag, dist = sys.argv[1], sys.argv[2]
-    out = sys.argv[3] if len(sys.argv) == 4 else os.path.join(dist, 'oscairn-release.json')
+    tag, dist = args[0], args[1]
+    out = args[2] if len(args) == 3 else os.path.join(dist, 'oscairn-release.json')
 
     m = re.fullmatch(re.escape(c['TAG_PREFIX']) + r'v([0-9]+\.[0-9]+\.[0-9]+)', tag)
     if not m:
@@ -204,6 +341,9 @@ def main():
     }
     if parts:
         manifest['assets'] = [pack_asset_part(p, dist) for p in parts]
+    example = pack_example_library(c, dist)
+    if example:
+        manifest['examples'] = [example]
     layouts = pack_layouts(dist)
     if layouts:
         manifest['layouts'] = layouts
