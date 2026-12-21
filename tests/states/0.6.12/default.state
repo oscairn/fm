@@ -1,0 +1,8 @@
+fm-state 1
+selected 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+sound 0 bus 0 Default
+fm-sound/1
+end
+sound 1 bus 0 Default
+fm-sound/1
+end
