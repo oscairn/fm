@@ -465,6 +465,7 @@ const OSCAIRN_ITEMS_MAX: u32 = 1024;
 /// Decode a NUL-terminated fixed-size C buffer from `OscairnItem` as UTF-8.
 fn item_text(buf: &[c_char]) -> Option<String> {
     let end = buf.iter().position(|&c| c == 0)?;
+    #[allow(clippy::unnecessary_cast)]
     let bytes: Vec<u8> = buf.get(..end)?.iter().map(|&c| c as u8).collect();
     String::from_utf8(bytes).ok()
 }
