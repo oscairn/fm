@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Integration tests for asset-based models: Neutral default, shipped `Models/yamaha-fm-x.json`,
-//! custom user model JSON, strict validation, `oscairn.assets` discovery and sorting by id,
-//! CLAP `Model` parameter, state save/load by stable id, and per-note latching.
+//! Integration tests for RFC 0052 FM model items (`org.oscairn.fm.model`):
+//! built-in `Oscairn` default, `Models-Yamaha/Yamaha FM-X.ofm-model/model.json`,
+//! `oscairn.assets/draft-5` (`item_count`/`item_get`) discovery, `oscairn.item-choice/draft-1`
+//! (`set_item`/`get_item`, null/built-in, invalid item refusals, lock-free active switching),
+//! hidden read-only legacy `Model` parameter (id 10001), state save/load with `id` + `sha256`,
+//! legacy state load + missing-model fallback, and per-note latching.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use core::ffi::{c_char, c_void, CStr};
 use fm_clap::model::{self, BUILT_IN_ID, BUILT_IN_NAME};
 use fm_clap::shell::{MODEL_ID, PARAM_COUNT};
-use fm_clap::{clap_entry, PLUGIN_ID};
+use fm_clap::{
+    clap_entry, OscairnHostAssetsDraft5, OscairnItem, OscairnPluginItemChoice, MODEL_PICKER_ID,
+    OSCAIRN_EXT_ASSETS_DRAFT_5, OSCAIRN_EXT_ITEM_CHOICE, PLUGIN_ID,
+};
 use fm_core::engine::{Engine, NoteEnd, Prepared, BLOCK};
 use fm_core::model::Model;
 use fm_core::simd::Native;
@@ -23,7 +29,6 @@ use oscairn_clap_sys::clap_sys::{
     stream::{clap_istream, clap_ostream},
     version::CLAP_VERSION,
 };
-use oscairn_clap_sys::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -40,28 +45,54 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-#[test]
-fn shipped_yamaha_fm_x_model_loads_and_matches_core_laws() {
-    let path = Path::new("../../Models/yamaha-fm-x.json");
-    let loaded = model::read(path).expect("Models/yamaha-fm-x.json must be valid");
-    assert_eq!(loaded.id, "org.oscairn.fm.yamaha-fm-x");
-    assert_eq!(loaded.name, "Yamaha FM-X");
-    assert_eq!(loaded.model, Model::neutral());
+fn copy_cstr(dst: &mut [c_char], s: &str) {
+    let bytes = s.as_bytes();
+    let n = bytes.len().min(dst.len().saturating_sub(1));
+    for (d, &b) in dst.iter_mut().zip(bytes.iter().take(n)) {
+        *d = b as c_char;
+    }
+    dst[n] = 0;
+}
+
+fn make_item(id: &str, name: &str, sha256: &str, path: &Path) -> OscairnItem {
+    let mut item: OscairnItem = unsafe { core::mem::zeroed() };
+    copy_cstr(&mut item.type_, model::FORMAT);
+    copy_cstr(&mut item.id, id);
+    copy_cstr(&mut item.name, name);
+    copy_cstr(&mut item.sha256, sha256);
+    copy_cstr(&mut item.library, "org.oscairn.fm.yamaha");
+    copy_cstr(&mut item.path, path.to_str().unwrap());
+    item.version = 1;
+    item
 }
 
 #[test]
-fn list_sorts_by_id_after_neutral_and_deduplicates() {
+fn yamaha_fm_x_model_item_loads_and_matches_core_laws() {
+    let folder = Path::new("../../Models-Yamaha/Yamaha FM-X.ofm-model");
+    let loaded = model::read(folder).expect("Yamaha FM-X.ofm-model must be valid");
+    assert_eq!(loaded.id, "org.oscairn.fm.yamaha-fm-x");
+    assert_eq!(loaded.name, "Yamaha FM-X");
+    assert_eq!(loaded.model, Model::neutral());
+
+    let doc = folder.join("model.json");
+    let loaded_doc = model::read(&doc).expect("Yamaha FM-X model.json must be valid");
+    assert_eq!(loaded_doc, loaded);
+}
+
+#[test]
+fn list_sorts_by_id_after_built_in_and_deduplicates() {
     let root = temp_dir("sort");
     let shipped = root.join("shipped");
     let user = root.join("user");
-    std::fs::create_dir_all(&shipped).unwrap();
+    std::fs::create_dir_all(shipped.join("Yamaha FM-X.ofm-model")).unwrap();
     std::fs::create_dir_all(&user).unwrap();
 
     std::fs::write(
-        shipped.join("z-last.json"),
-        r#"{"kind":"org.oscairn.fm/model","version":1,"id":"org.oscairn.fm.yamaha-fm-x","name":"Yamaha FM-X"}"#,
+        shipped.join("Yamaha FM-X.ofm-model/model.json"),
+        r#"{"format":"org.oscairn.fm.model","version":1,"info":{"id":"org.oscairn.fm.yamaha-fm-x","name":"Yamaha FM-X"}}"#,
     )
     .unwrap();
+    // Legacy flat JSON file still works too
     std::fs::write(
         user.join("a-custom.json"),
         r#"{"kind":"org.oscairn.fm/model","version":1,"id":"com.example.fm.alpha","name":"Alpha","carrier_full_dbfs":-12.0}"#,
@@ -76,7 +107,7 @@ fn list_sorts_by_id_after_neutral_and_deduplicates() {
     // Invalid model file must be refused without blocking valid ones
     std::fs::write(
         user.join("bad.json"),
-        r#"{"kind":"org.oscairn.fm/model","version":1,"id":"com.example.fm.bad","name":"Bad","bogus":1}"#,
+        r#"{"format":"org.oscairn.fm.model","version":1,"info":{"id":"com.example.fm.bad","name":"Bad"},"bogus":1}"#,
     )
     .unwrap();
 
@@ -103,7 +134,7 @@ fn list_sorts_by_id_after_neutral_and_deduplicates() {
 fn per_note_latching_keeps_sounding_notes_on_their_starting_model() {
     let sound = Sound::from_text("fm-sound/1\nalgorithm=1\nop1.level=99\n").unwrap();
 
-    // Reference: note played entirely under Neutral
+    // Reference: note played entirely under built-in Oscairn
     let mut ref_neutral = Engine::new(48000.0);
     ref_neutral.set_sound(0, &Prepared::new_with_model(&sound, &Model::neutral()));
     ref_neutral.note_on(0, 1, 60, 100.0, &mut |_: NoteEnd| {});
@@ -117,7 +148,7 @@ fn per_note_latching_keeps_sounding_notes_on_their_starting_model() {
     ref_loud.set_sound(0, &Prepared::new_with_model(&sound, &loud));
     ref_loud.note_on(0, 1, 60, 100.0, &mut |_: NoteEnd| {});
 
-    // Test engine: start note 1 under Neutral, render 1 block, switch to `loud`, render 2 more blocks.
+    // Test engine: start note 1 under Oscairn, render 1 block, switch to `loud`, render 4 more blocks.
     let mut eng = Engine::new(48000.0);
     eng.set_sound(0, &Prepared::new_with_model(&sound, &Model::neutral()));
     eng.note_on(0, 1, 60, 100.0, &mut |_: NoteEnd| {});
@@ -160,14 +191,14 @@ fn per_note_latching_keeps_sounding_notes_on_their_starting_model() {
     );
 }
 
-// ---- CLAP host harness with mock `oscairn.assets` extension ----
+// ---- CLAP host harness with mock `oscairn.assets/draft-5` + `CLAP_EXT_STATE` ----
 
-struct AssetsHost {
+struct Draft5Host {
     host: clap_host,
-    assets: oscairn_host_assets,
-    shipped_root: PathBuf,
-    user_root: PathBuf,
-    callback_requested: AtomicBool,
+    assets: OscairnHostAssetsDraft5,
+    state_ext: clap_host_state,
+    items: Vec<OscairnItem>,
+    dirty: AtomicBool,
 }
 
 unsafe extern "C" fn mock_get_extension(h: *const clap_host, id: *const c_char) -> *const c_void {
@@ -175,51 +206,49 @@ unsafe extern "C" fn mock_get_extension(h: *const clap_host, id: *const c_char) 
         return core::ptr::null();
     }
     let id = unsafe { CStr::from_ptr(id) };
-    if id == ids::OSCAIRN_EXT_ASSETS {
-        let ah = unsafe { &*((*h).host_data as *const AssetsHost) };
-        return (&ah.assets as *const oscairn_host_assets).cast();
+    let dh = unsafe { &*((*h).host_data as *const Draft5Host) };
+    if id == OSCAIRN_EXT_ASSETS_DRAFT_5 {
+        return (&dh.assets as *const OscairnHostAssetsDraft5).cast();
+    }
+    if id == CLAP_EXT_STATE {
+        return (&dh.state_ext as *const clap_host_state).cast();
     }
     core::ptr::null()
 }
 
-unsafe extern "C" fn mock_request_callback(h: *const clap_host) {
+unsafe extern "C" fn mock_mark_dirty(h: *const clap_host) {
     if !h.is_null() {
-        let ah = unsafe { &*((*h).host_data as *const AssetsHost) };
-        ah.callback_requested.store(true, Relaxed);
+        let dh = unsafe { &*((*h).host_data as *const Draft5Host) };
+        dh.dirty.store(true, Relaxed);
     }
 }
 
-unsafe extern "C" fn mock_library_root(
-    owner: *const c_void,
-    library_id: *const c_char,
-    _min_version: *const c_char,
-    path: *mut c_char,
-    cap: u32,
-) -> bool {
-    if owner.is_null() || library_id.is_null() || path.is_null() || cap == 0 {
+unsafe extern "C" fn mock_item_count(h: *const clap_host, type_: *const c_char, max_version: u32) -> u32 {
+    if h.is_null() || type_.is_null() || max_version < 1 {
+        return 0;
+    }
+    let ty = unsafe { CStr::from_ptr(type_) }.to_str().unwrap_or("");
+    if ty != model::FORMAT {
+        return 0;
+    }
+    let dh = unsafe { &*((*h).host_data as *const Draft5Host) };
+    dh.items.len() as u32
+}
+
+unsafe extern "C" fn mock_item_get(h: *const clap_host, index: u32, out: *mut OscairnItem) -> bool {
+    if h.is_null() || out.is_null() {
         return false;
     }
-    let host = owner.cast::<clap_host>();
-    let ah = unsafe { &*((*host).host_data as *const AssetsHost) };
-    let id = unsafe { CStr::from_ptr(library_id) }.to_str().unwrap_or("");
-    let root = match id {
-        "org.oscairn.fm.models" => &ah.shipped_root,
-        "org.oscairn.fm.user-models" => &ah.user_root,
-        _ => return false,
+    let dh = unsafe { &*((*h).host_data as *const Draft5Host) };
+    let Some(item) = dh.items.get(index as usize) else {
+        return false;
     };
-    let s = root.to_str().unwrap().as_bytes();
-    if s.len() + 1 > cap as usize {
-        return false;
-    }
-    unsafe {
-        core::ptr::copy_nonoverlapping(s.as_ptr().cast::<c_char>(), path, s.len());
-        *path.add(s.len()) = 0;
-    }
+    unsafe { core::ptr::copy_nonoverlapping(item, out, 1) };
     true
 }
 
-fn create_plugin_with_assets(shipped_root: PathBuf, user_root: PathBuf) -> (Box<AssetsHost>, *const clap_plugin) {
-    let mut ah = Box::new(AssetsHost {
+fn create_plugin_with_draft5(items: Vec<OscairnItem>) -> (Box<Draft5Host>, *const clap_plugin) {
+    let mut dh = Box::new(Draft5Host {
         host: clap_host {
             clap_version: CLAP_VERSION,
             host_data: core::ptr::null_mut(),
@@ -230,25 +259,29 @@ fn create_plugin_with_assets(shipped_root: PathBuf, user_root: PathBuf) -> (Box<
             get_extension: Some(mock_get_extension),
             request_restart: None,
             request_process: None,
-            request_callback: Some(mock_request_callback),
+            request_callback: None,
         },
-        assets: oscairn_host_assets {
-            resolve: None,
-            library_root: Some(mock_library_root),
-            create: None,
-            resolve_sample: None,
+        assets: OscairnHostAssetsDraft5 {
+            resolve: core::ptr::null(),
+            library_root: None,
+            create: core::ptr::null(),
+            resolve_sample: core::ptr::null(),
+            item_count: Some(mock_item_count),
+            item_get: Some(mock_item_get),
         },
-        shipped_root,
-        user_root,
-        callback_requested: AtomicBool::new(false),
+        state_ext: clap_host_state {
+            mark_dirty: Some(mock_mark_dirty),
+        },
+        items,
+        dirty: AtomicBool::new(false),
     });
-    ah.host.host_data = (&mut *ah as *mut AssetsHost).cast();
+    dh.host.host_data = (&mut *dh as *mut Draft5Host).cast();
     let factory =
         unsafe { (clap_entry.get_factory.unwrap())(CLAP_PLUGIN_FACTORY_ID.as_ptr()) as *const clap_plugin_factory };
-    let plugin = unsafe { (factory.as_ref().unwrap().create_plugin.unwrap())(factory, &ah.host, PLUGIN_ID.as_ptr()) };
+    let plugin = unsafe { (factory.as_ref().unwrap().create_plugin.unwrap())(factory, &dh.host, PLUGIN_ID.as_ptr()) };
     assert!(!plugin.is_null());
     assert!(unsafe { ((*plugin).init.unwrap())(plugin) });
-    (ah, plugin)
+    (dh, plugin)
 }
 
 struct VecStream {
@@ -342,79 +375,162 @@ fn flush_param(plugin: *const clap_plugin, id: u32, value: f64) {
     unsafe { ((*params_ext).flush.unwrap())(plugin, &in_ev, core::ptr::null()) };
 }
 
-#[test]
-fn clap_discovery_param_state_and_missing_model_fallback() {
-    let root = temp_dir("clap-assets");
-    let shipped_root = root.join("shipped-lib");
-    let user_root = root.join("user-lib");
-    std::fs::create_dir_all(shipped_root.join("Models")).unwrap();
-    std::fs::create_dir_all(user_root.join("Models")).unwrap();
+fn get_active_item(choice: *const OscairnPluginItemChoice, plugin: *const clap_plugin) -> Option<(String, String)> {
+    let mut id_buf = [0 as c_char; 65];
+    let mut sha_buf = [0 as c_char; 65];
+    let picker = std::ffi::CString::new(MODEL_PICKER_ID).unwrap();
+    let ok =
+        unsafe { ((*choice).get_item.unwrap())(plugin, picker.as_ptr(), id_buf.as_mut_ptr(), sha_buf.as_mut_ptr()) };
+    if !ok {
+        return None;
+    }
+    let id = unsafe { CStr::from_ptr(id_buf.as_ptr()) }.to_str().unwrap().to_string();
+    let sha = unsafe { CStr::from_ptr(sha_buf.as_ptr()) }
+        .to_str()
+        .unwrap()
+        .to_string();
+    Some((id, sha))
+}
 
-    // Copy shipped Yamaha FM-X model + add a custom user model that changes output level (+6 dB)
+#[test]
+fn item_choice_set_get_refusals_state_and_lock_free_switching() {
+    let root = temp_dir("item-choice");
+    let yamaha_dir = root.join("Yamaha FM-X.ofm-model");
+    let loud_dir = root.join("Custom Loud.ofm-model");
+    let bad_dir = root.join("Broken.ofm-model");
+    std::fs::create_dir_all(&yamaha_dir).unwrap();
+    std::fs::create_dir_all(&loud_dir).unwrap();
+    std::fs::create_dir_all(&bad_dir).unwrap();
+
     std::fs::copy(
-        Path::new("../../Models/yamaha-fm-x.json"),
-        shipped_root.join("Models/yamaha-fm-x.json"),
+        Path::new("../../Models-Yamaha/Yamaha FM-X.ofm-model/model.json"),
+        yamaha_dir.join("model.json"),
     )
     .unwrap();
     std::fs::write(
-        user_root.join("Models/custom-loud.json"),
-        r#"{"kind":"org.oscairn.fm/model","version":1,"id":"com.example.fm.loud","name":"Custom Loud","carrier_full_dbfs":-11.62}"#,
+        loud_dir.join("model.json"),
+        r#"{"format":"org.oscairn.fm.model","version":1,"info":{"id":"com.example.fm.loud","name":"Custom Loud"},"carrier_full_dbfs":-11.62}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        bad_dir.join("model.json"),
+        r#"{"format":"org.oscairn.fm.model","version":1,"info":{"id":"com.example.fm.bad","name":"Bad"},"unknown_field":1}"#,
     )
     .unwrap();
 
-    let (ah, plugin) = create_plugin_with_assets(shipped_root.clone(), user_root.clone());
+    let sha_yamaha = "1111111111111111111111111111111111111111111111111111111111111111";
+    let sha_loud = "2222222222222222222222222222222222222222222222222222222222222222";
+    let item_yamaha = make_item("org.oscairn.fm.yamaha-fm-x", "Yamaha FM-X", sha_yamaha, &yamaha_dir);
+    let item_loud = make_item("com.example.fm.loud", "Custom Loud", sha_loud, &loud_dir);
+
+    let (dh, plugin) = create_plugin_with_draft5(vec![
+        make_item("org.oscairn.fm.yamaha-fm-x", "Yamaha FM-X", sha_yamaha, &yamaha_dir),
+        make_item("com.example.fm.loud", "Custom Loud", sha_loud, &loud_dir),
+    ]);
+
     let params_ext =
         unsafe { ((*plugin).get_extension.unwrap())(plugin, CLAP_EXT_PARAMS.as_ptr()) as *const clap_plugin_params };
+    let choice_ext = unsafe {
+        ((*plugin).get_extension.unwrap())(plugin, OSCAIRN_EXT_ITEM_CHOICE.as_ptr()) as *const OscairnPluginItemChoice
+    };
+    assert!(!choice_ext.is_null(), "plugin must expose oscairn.item-choice/draft-1");
 
-    // Count and info of Model parameter
+    // Legacy Model parameter (10001) is hidden, stepped, and read-only.
     assert_eq!(unsafe { ((*params_ext).count.unwrap())(plugin) }, PARAM_COUNT as u32);
     let mut info: clap_param_info = unsafe { core::mem::zeroed() };
     assert!(unsafe { ((*params_ext).get_info.unwrap())(plugin, (PARAM_COUNT - 1) as u32, &mut info) });
     assert_eq!(info.id, MODEL_ID);
+    assert_eq!(
+        info.flags,
+        CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_READONLY
+    );
     assert_eq!(info.min_value, 0.0);
-    assert_eq!(info.max_value, 2.0); // 0: Neutral, 1: Custom Loud (com.example...), 2: Yamaha FM-X (org.oscairn...)
+    assert_eq!(info.max_value, 2.0); // 0: Oscairn, 1: Custom Loud, 2: Yamaha FM-X
     assert_eq!(info.default_value, 0.0);
 
-    // value_to_text & text_to_value
-    let mut buf = [0 as c_char; 64];
-    for (idx, want) in [(0.0, "Neutral"), (1.0, "Custom Loud"), (2.0, "Yamaha FM-X")] {
-        assert!(unsafe { ((*params_ext).value_to_text.unwrap())(plugin, MODEL_ID, idx, buf.as_mut_ptr(), 64) });
-        let text = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
-        assert_eq!(text, want);
-        let mut parsed = -1.0;
-        assert!(unsafe { ((*params_ext).text_to_value.unwrap())(plugin, MODEL_ID, buf.as_ptr(), &mut parsed) });
-        assert_eq!(parsed, idx);
-    }
-    // Out-of-range index returns false
-    assert!(!unsafe { ((*params_ext).value_to_text.unwrap())(plugin, MODEL_ID, 99.0, buf.as_mut_ptr(), 64) });
-
-    // State when Neutral omits `model` line
-    let neutral_state = save_state(plugin);
-    assert!(!neutral_state.contains("\nmodel "));
-
-    // Select "Custom Loud" (index 1) via flush -> requests on_main_thread callback
-    ah.callback_requested.store(false, Relaxed);
+    // Incoming param events on read-only MODEL_ID are ignored.
     flush_param(plugin, MODEL_ID, 1.0);
-    assert!(ah.callback_requested.load(Relaxed));
-    unsafe { ((*plugin).on_main_thread.unwrap())(plugin) };
     let mut val = -1.0;
+    assert!(unsafe { ((*params_ext).get_value.unwrap())(plugin, MODEL_ID, &mut val) });
+    assert_eq!(val, 0.0);
+
+    // Initially built-in Oscairn: get_item returns false, state omits `model`.
+    assert_eq!(get_active_item(choice_ext, plugin), None);
+    let built_in_state = save_state(plugin);
+    assert!(!built_in_state.contains("\nmodel "));
+    assert!(!built_in_state.contains("\nmodel_sha256 "));
+
+    let picker = c"model";
+    let ty = c"org.oscairn.fm.model";
+    let mut msg = [0 as c_char; 256];
+
+    // Select Custom Loud via set_item.
+    dh.dirty.store(false, Relaxed);
+    assert!(unsafe {
+        ((*choice_ext).set_item.unwrap())(plugin, picker.as_ptr(), ty.as_ptr(), &item_loud, msg.as_mut_ptr(), 256)
+    });
+    assert!(dh.dirty.load(Relaxed), "set_item must call mark_dirty");
+    assert_eq!(
+        get_active_item(choice_ext, plugin),
+        Some(("com.example.fm.loud".into(), sha_loud.into()))
+    );
     assert!(unsafe { ((*params_ext).get_value.unwrap())(plugin, MODEL_ID, &mut val) });
     assert_eq!(val, 1.0);
 
-    // State saves stable model ID string
+    // State persists model id + sha256.
     let loud_state = save_state(plugin);
     assert!(loud_state.contains("\nmodel com.example.fm.loud\n"));
+    assert!(loud_state.contains(&format!("\nmodel_sha256 {sha_loud}\n")));
 
-    // Activate, switch to Yamaha FM-X (index 2) while active -> requests on_main_thread callback
+    // Invalid item refusals leave active model untouched and populate `message`.
+    let bad_item = make_item("com.example.fm.bad", "Bad", sha_loud, &bad_dir);
+    let wrong_id_item = make_item("com.example.fm.other", "Other", sha_loud, &loud_dir);
+    let mut future_item = make_item("com.example.fm.loud", "Custom Loud", sha_loud, &loud_dir);
+    future_item.version = 2;
+    let built_in_item = make_item(BUILT_IN_ID, BUILT_IN_NAME, sha_loud, &loud_dir);
+
+    for (p, t, it, why) in [
+        (c"wrong", ty, &item_yamaha as *const OscairnItem, "unknown picker"),
+        (
+            picker,
+            c"org.oscairn.organ.voicing",
+            &item_yamaha,
+            "unsupported item type",
+        ),
+        (picker, ty, &bad_item, "unknown field"),
+        (picker, ty, &wrong_id_item, "expected com.example.fm.other"),
+        (picker, ty, &future_item, "unsupported FM model version"),
+        (picker, ty, &built_in_item, "invalid FM model item id"),
+    ] {
+        msg.fill(0);
+        let ok =
+            unsafe { ((*choice_ext).set_item.unwrap())(plugin, p.as_ptr(), t.as_ptr(), it, msg.as_mut_ptr(), 256) };
+        assert!(!ok, "expected refusal for {why}");
+        let err = unsafe { CStr::from_ptr(msg.as_ptr()) }.to_str().unwrap();
+        assert!(err.contains(why), "error {err:?} should mention {why:?}");
+    }
+    // Active item is still Custom Loud.
+    assert_eq!(
+        get_active_item(choice_ext, plugin),
+        Some(("com.example.fm.loud".into(), sha_loud.into()))
+    );
+
+    // Activate and switch lock-free to Yamaha FM-X while active, then render a block.
     assert!(unsafe { ((*plugin).activate.unwrap())(plugin, 48000.0, 64, 128) });
-    ah.callback_requested.store(false, Relaxed);
-    flush_param(plugin, MODEL_ID, 2.0);
-    assert!(ah.callback_requested.load(Relaxed));
-    unsafe { ((*plugin).on_main_thread.unwrap())(plugin) };
-    assert!(unsafe { ((*params_ext).get_value.unwrap())(plugin, MODEL_ID, &mut val) });
-    assert_eq!(val, 2.0);
-
-    // Process one empty block so the triple-buffered model is taken by the audio thread
+    assert!(unsafe {
+        ((*choice_ext).set_item.unwrap())(
+            plugin,
+            picker.as_ptr(),
+            ty.as_ptr(),
+            &item_yamaha,
+            msg.as_mut_ptr(),
+            256,
+        )
+    });
+    assert_eq!(
+        get_active_item(choice_ext, plugin),
+        Some(("org.oscairn.fm.yamaha-fm-x".into(), sha_yamaha.into()))
+    );
     let mut l = [0.0f32; 64];
     let mut r = [0.0f32; 64];
     let mut ptrs = [l.as_mut_ptr(), r.as_mut_ptr()];
@@ -438,19 +554,45 @@ fn clap_discovery_param_state_and_missing_model_fallback() {
     };
     unsafe { ((*plugin).process.unwrap())(plugin, &pr) };
 
-    // Load saved `loud_state` -> restores index 1 ("com.example.fm.loud")
-    assert!(load_state(plugin, &loud_state));
+    // Null item selects built-in Oscairn (`get_item` returns false).
+    assert!(unsafe {
+        ((*choice_ext).set_item.unwrap())(
+            plugin,
+            picker.as_ptr(),
+            ty.as_ptr(),
+            core::ptr::null(),
+            msg.as_mut_ptr(),
+            256,
+        )
+    });
+    assert_eq!(get_active_item(choice_ext, plugin), None);
     assert!(unsafe { ((*params_ext).get_value.unwrap())(plugin, MODEL_ID, &mut val) });
-    assert_eq!(val, 1.0);
+    assert_eq!(val, 0.0);
 
-    // Load state with missing model id -> falls back safely to Neutral (0)
-    let missing_state = loud_state.replace("com.example.fm.loud", "com.example.fm.does-not-exist");
+    // Restore new state (`model` + `model_sha256`).
+    assert!(load_state(plugin, &loud_state));
+    assert_eq!(
+        get_active_item(choice_ext, plugin),
+        Some(("com.example.fm.loud".into(), sha_loud.into()))
+    );
+
+    // Restore legacy state (`model` without `model_sha256`).
+    let legacy_state = loud_state.replace(&format!("model_sha256 {sha_loud}\n"), "");
+    assert!(load_state(plugin, &legacy_state));
+    assert_eq!(
+        get_active_item(choice_ext, plugin),
+        Some(("com.example.fm.loud".into(), sha_loud.into()))
+    );
+
+    // Load state with missing model id -> falls back safely to built-in Oscairn.
+    let missing_state = legacy_state.replace("com.example.fm.loud", "com.example.fm.does-not-exist");
     assert!(load_state(plugin, &missing_state));
+    assert_eq!(get_active_item(choice_ext, plugin), None);
     assert!(unsafe { ((*params_ext).get_value.unwrap())(plugin, MODEL_ID, &mut val) });
     assert_eq!(val, 0.0);
 
     unsafe { ((*plugin).deactivate.unwrap())(plugin) };
     unsafe { ((*plugin).destroy.unwrap())(plugin) };
-    drop(ah);
+    drop(dh);
     let _ = std::fs::remove_dir_all(&root);
 }

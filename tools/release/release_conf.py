@@ -9,10 +9,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, '..', '..'))
 
 
-def conf():
-    """Parse release.conf's KEY=VALUE lines (the same file the sh scripts source)."""
+def conf(path=None):
+    """Parse a release.conf's KEY=VALUE lines (the same file the sh scripts source)."""
+    target = os.path.join(HERE, 'release.conf') if path is None else (
+        path if os.path.isabs(path) else os.path.join(REPO, path))
     out = {}
-    with open(os.path.join(HERE, 'release.conf'), encoding='utf-8') as f:
+    with open(target, encoding='utf-8') as f:
         for line in f:
             line = line.strip()
             if not line or line.startswith('#'):

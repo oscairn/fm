@@ -12,35 +12,46 @@ column of [parameters.md](parameters.md) says No on every row.
 
 ## What a model is
 
-A model is a **data file**, not compiled code: one JSON object of kind `org.oscairn.fm/model`,
-format version 1, read by `crates/fm-clap/src/model.rs`. `docs/model.schema.json` is its schema.
-The FM plugin ships `Models/yamaha-fm-x.json`, packed as the Format 4 asset library
-`org.oscairn.fm.models` (see [Packaging](#packaging)).
+A model is a **data item**, not compiled code: an RFC 0052 managed item folder
+`<name>.ofm-model/model.json` of format `org.oscairn.fm.model`, version 1 (declared in
+`Types/org.oscairn.fm/model.json` and read by `crates/fm-clap/src/model.rs`).
+`docs/model.schema.json` is its schema. Legacy flat `.json` files of kind `org.oscairn.fm/model`
+are also accepted by the reader for backward compatibility.
+
+The Yamaha FM-X model (`Models-Yamaha/Yamaha FM-X.ofm-model/model.json`) ships as the separate
+model package `org.oscairn.fm.yamaha` (`kind: "models"`, `tools/release/models/yamaha.conf`; see
+[Packaging](#packaging)).
 
 The one model in the code is the **built-in** model, `Model::neutral()`, id
-`org.oscairn.fm.neutral`, name `Neutral`: what the plugin plays with zero files installed, and
-the value of every field a model file leaves out.
-
-The plugin lists `Neutral` at index 0 followed by every valid model file it finds, sorted by `id`
-([Installing](#installing)); the `model` CLAP parameter (id 10001) chooses one
-([Selecting](#selecting)).
+`org.oscairn.fm.neutral`, name `Oscairn`: what the plugin plays with zero model packages
+installed, and the value of every field a model document leaves out.
 
 ## The file format
 
 ```json
 {
-  "kind": "org.oscairn.fm/model",
+  "format": "org.oscairn.fm.model",
   "version": 1,
-  "id": "com.example.fm.bright",
-  "name": "Bright"
+  "info": {
+    "id": "com.example.fm.bright",
+    "name": "Bright",
+    "description": "",
+    "tags": [],
+    "color": "",
+    "revision": "",
+    "parent": "",
+    "hash": "",
+    "origin": null
+  }
 }
 ```
 
-That is a whole, valid model: the built-in `Neutral` model under another name. The rules, which
+That is a whole, valid model: the built-in `Oscairn` model under another name. The rules, which
 both the reader (`crates/fm-clap/src/model.rs`) and `docs/model.schema.json` enforce:
 
-- The file is a JSON object of at most 1 MiB (`MAX_FILE_BYTES`).
-- `kind` must be `"org.oscairn.fm/model"` and `version` must be `1`; anything else is refused.
+- The file is a JSON object of at most 1 MiB (`MAX_FILE_BYTES`); symlinks are refused.
+- `format` must be `"org.oscairn.fm.model"` and `version` must be `1` (or legacy `"kind":
+  "org.oscairn.fm/model"` with `"version": 1`); anything else is refused.
 - Any member not defined by the format is refused (`unknown field ...`).
 - Every member is checked for its type, range and exact array length. A value out of range is
   refused, not clamped.
@@ -48,11 +59,9 @@ both the reader (`crates/fm-clap/src/model.rs`) and `docs/model.schema.json` enf
 
 | Member | Type | Required | Range | Meaning |
 | --- | --- | --- | --- | --- |
-| `kind` | const | yes | `"org.oscairn.fm/model"` | What the file is. |
+| `format` | const | yes | `"org.oscairn.fm.model"` | The RFC 0052 item type and format. |
 | `version` | const | yes | `1` | The format version. |
-| `id` | string | yes | 1 to 128 ASCII chars: letters, digits, `.`, `-`, `_` | Stable reverse-DNS model identity. Saved states name the model by it. |
-| `name` | string | yes | 1 to 64 bytes, no control characters | Display name shown by the plugin. |
-| `notes` | string | no | 1 to 4096 bytes | Free text describing the model's source. Not read by the engine. |
+| `info` | object | yes | `id` (1..=128 ASCII `A-Z`, `a-z`, `0-9`, `.`, `-`, `_`), `name` (1..=256 bytes, no control chars), optional `description`, `tags`, `color`, `revision`, `parent`, `hash`, `origin` | Standard RFC 0052 item metadata. Saved states name the model by `info.id`. |
 | `carrier_full_dbfs` | number | no | -48 to 0 | `Model.carrier_full_dbfs`: peak level of a lone full-level sine carrier on routing 1, in dBFS (default `-17.64`). |
 | `carrier_level_db` | array | no | 17 numbers, -120 to 0, non-decreasing, last entry 0 | `Model.carrier_level_db`: carrier level curve (dB re 99) at knots 12..20, 30..90, 99. |
 | `modulator_level_db` | array | no | 32 numbers, -120 to 12, non-decreasing | `Model.modulator_level_db`: modulator level curve (dB re 4 pi rad) at knots 6, 9, ..., 99. |
@@ -69,10 +78,10 @@ both the reader (`crates/fm-clap/src/model.rs`) and `docs/model.schema.json` enf
 
 ## Shipped models
 
-| File | Id | Name | Summary |
-| --- | --- | --- | --- |
-| (built in) | `org.oscairn.fm.neutral` | Neutral | Built-in defaults (`Model::neutral()`). Always available at index 0 with zero files installed. |
-| `Models/yamaha-fm-x.json` | `org.oscairn.fm.yamaha-fm-x` | Yamaha FM-X | Measured Yamaha FM-X level curves, carrier self-feedback ratios, and envelope rise constants. |
+| File | Id | Name | Package | Summary |
+| --- | --- | --- | --- | --- |
+| (built in) | `org.oscairn.fm.neutral` | Oscairn | `org.oscairn.fm` | Built-in defaults (`Model::neutral()`). Always available with zero model packages installed. |
+| `Models-Yamaha/Yamaha FM-X.ofm-model/model.json` | `org.oscairn.fm.yamaha-fm-x` | Yamaha FM-X | `org.oscairn.fm.yamaha` | Measured Yamaha FM-X level curves, carrier self-feedback ratios, and envelope rise constants. |
 
 ## A complete model
 
@@ -80,11 +89,19 @@ both the reader (`crates/fm-clap/src/model.rs`) and `docs/model.schema.json` enf
 
 ```json
 {
-  "kind": "org.oscairn.fm/model",
+  "format": "org.oscairn.fm.model",
   "version": 1,
-  "id": "com.example.fm.worked-example",
-  "name": "Worked example",
-  "notes": "Illustrative values only: slightly brighter filter and snappier attack.",
+  "info": {
+    "id": "com.example.fm.worked-example",
+    "name": "Worked example",
+    "description": "Illustrative values only: slightly brighter filter and snappier attack.",
+    "tags": [],
+    "color": "",
+    "revision": "",
+    "parent": "",
+    "hash": "",
+    "origin": null
+  },
   "carrier_full_dbfs": -17.64,
   "carrier_level_db": [
     -74.03, -70.67, -69.53, -68.86, -68.61, -65.8, -63.84, -63.38, -61.06,
@@ -112,7 +129,7 @@ both the reader (`crates/fm-clap/src/model.rs`) and `docs/model.schema.json` enf
 ## Validating
 
 ```sh
-cargo run --release -p fmbench --bin model-check -- Models/yamaha-fm-x.json
+cargo run --release -p fmbench --bin model-check -- "Models-Yamaha/Yamaha FM-X.ofm-model/model.json"
 ```
 
 prints `<file>: ok, <id> "<name>"`, or `refused:` and why, with the same reader the plugin uses,
@@ -120,43 +137,49 @@ and exits non-zero when a file is refused.
 
 ## Packaging
 
-Shipped models are bundled as a Format 4 `assets` part (oscairn RFC 0050): `ASSET_PARTS` in
-`tools/release/release.conf` declares `org.oscairn.fm.models 1.0.0 Models Oscairn FM models`.
-`tools/release/manifest.py` validates every `Models/*.json` file with `model-check`, zips
-`Models/` deterministically as `org.oscairn.fm.models-<version>.zip`, lists it in `assets`, and
-names it in `plugins[0].assets`. `tools/release/selfcheck.py` verifies the archive and manifest.
+- The main plugin package (`org.oscairn.fm`, `tools/release/release.conf`) declares the
+  `org.oscairn.fm.model` managed item type (`Types/org.oscairn.fm/model.json`) in its Format 4
+  library part (`org.oscairn.fm.types`).
+- The Yamaha FM-X model ships separately as `org.oscairn.fm.yamaha` (`kind: "models"`,
+  `tools/release/models/yamaha.conf`, tagged `yamaha-v*`), built by
+  `.github/workflows/release-models.yml` and `tools/release/manifest.py --model`.
 
 ## Installing
 
-When an instance starts (`init`), it lists `Neutral` at index 0 and scans for `Models/*.json`:
+When an instance starts (`init`), it lists `Oscairn` at index 0 and discovers installed models:
 
-- **Under Oscairn** (a host providing `oscairn.assets` draft 2 to 4): `library_root` for
-  `org.oscairn.fm.models` (version `1.0.0` or later) and `org.oscairn.fm.user-models` (user
-  models, installed without recompiling), reading `<root>/Models/*.json`.
-- **Under any other CLAP host:** `Oscairn FM/Models` and `Models` beside the `.clap` bundle.
+- **Under Oscairn** (a host providing `oscairn.assets/draft-5`): `item_count`/`item_get` for type
+  `org.oscairn.fm.model`, version 1.
+- **Under older Oscairn hosts** (`oscairn.assets` draft 2 to 4): `library_root` for
+  `org.oscairn.fm.models` (version `1.0.0` or later) and `org.oscairn.fm.user-models`.
+- **Under any other CLAP host:** `Oscairn FM/FMModels`, `Oscairn FM/Models`, `FMModels`, and
+  `Models` beside the `.clap` bundle.
 
-Valid models are deduplicated by `id` (keeping the first seen), sorted by `id` after `Neutral`,
+Valid models are deduplicated by `id` (keeping the first seen), sorted by `id` after `Oscairn`,
 and capped at 64 models (`MAX_MODELS`). Refused files are logged via `CLAP_EXT_LOG` (or stderr).
 
 ## Selecting and per-note latching
 
-The **Model** CLAP parameter (`model`, id `10001`, module `Model`) is stepped `0..N-1` and is not
-shown on the player layout pages (`Layouts/fm.json`, `Layouts/fm-compact.json`).
+Models are chosen through the RFC 0052 `oscairn.item-choice/draft-1` extension (`set_item` /
+`get_item`) for picker `"model"` and type `"org.oscairn.fm.model"`, bound to the `"item-picker"`
+element in `Layouts/fm.json` and `Layouts/fm-compact.json`. The legacy `model` CLAP parameter
+(id `10001`, module `Model`) is kept as hidden, stepped, and read-only for backward compatibility
+with saved states.
 
-1. When a value arrives in `process` or `flush`, the requested index is recorded atomically and
-   the host is asked for `on_main_thread`.
-2. On the main thread, the model file is re-read and validated, then published to the audio thread
-   through a wait-free triple buffer (no locks, no allocations on the audio thread).
-3. At the start of the next block, the engine latches every currently sounding lane onto the
+1. On the main thread, `set_item` validates the item document (or selects built-in `Oscairn` when
+   `item` is null) and publishes the new `Model` to the audio thread through a wait-free triple
+   buffer (no locks, no allocations on the audio thread).
+2. At the start of the next block, the engine latches every currently sounding lane onto the
    prepared sound it started with and re-prepares the sound contexts for the new model. Sounding
    notes keep the model they started with through release; new notes play the newly selected model.
 
 ## Compatibility of saved states
 
-States (`crates/fm-clap/src/state.rs`) save the loaded model's stable `id` on a `model <id>` line
-after `selected ...`, and omit that line when the loaded model is `Neutral` so every state saved
-under `Neutral` remains byte-for-byte compatible with prior versions. Loading a state whose model
-id is not installed logs a warning and falls back safely to `Neutral`.
+States (`crates/fm-clap/src/state.rs`) save the active model's stable `id` on a `model <id>` line
+(and `model_sha256 <hex>` when a content hash is known) after `selected ...`, and omit both lines
+when the active model is built-in `Oscairn` so every state saved under `Oscairn` remains
+byte-for-byte compatible with prior versions. Loading a state whose model id is not installed logs
+a warning and falls back safely to `Oscairn`.
 
 ## The fixed data (not settings)
 
@@ -189,7 +212,7 @@ file the row names.
 | Layout version | 2 | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout pages | `operators`, `voice`, `filter`, `part` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 | Layout screen modes | `full`, `compact` | `Layouts/fm.json` (`full`), `Layouts/fm-compact.json` (`compact`) |
-| Layout element kinds | `knob`, `label`, `list`, `selection`, `switch`, `widget` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
+| Layout element kinds | `item-picker`, `knob`, `label`, `list`, `selection`, `switch`, `widget` | `Layouts/fm.json`, `Layouts/fm-compact.json` |
 
 ## Adding a parameter
 

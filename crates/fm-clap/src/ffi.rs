@@ -4,6 +4,7 @@
 //! The CLAP types are clap-sys 0.5.0's, the platform's extensions those of its pre-generated
 //! bindings (`oscairn-clap-sys`, built on the same clap-sys types: no casts between them).
 
+use crate::model::{self, Listed, LoadedModel};
 use crate::shell::{Audio, Plugin, BUS_ID, MODEL_ID, PARAM_COUNT, PORTS};
 use crate::state;
 use core::ffi::{c_char, c_void, CStr};
@@ -26,7 +27,7 @@ use oscairn_clap_sys::clap_sys::{
     version::CLAP_VERSION,
 };
 use oscairn_clap_sys::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub const PLUGIN_ID: &CStr = c"org.oscairn.fm";
@@ -374,8 +375,101 @@ fn read_all(s: *const clap_istream) -> Option<String> {
 /// when running under a host without `oscairn.assets`.
 static PLUGIN_PATH: OnceLock<PathBuf> = OnceLock::new();
 
-/// Asset libraries searched for `Models/*.json` under `oscairn.assets`: the plugin's own models,
-/// then the user's models.
+/// `oscairn_item_t` of `assets.h` (RFC 0052).
+#[repr(C)]
+pub struct OscairnItem {
+    pub type_: [c_char; 129],
+    pub id: [c_char; 65],
+    pub name: [c_char; 257],
+    pub sha256: [c_char; 65],
+    pub library: [c_char; 65],
+    pub path: [c_char; 1024],
+    pub version: u32,
+}
+
+/// Oscairn's host assets extension, `oscairn.assets/draft-5` (RFC 0052).
+/// Matches `oscairn_host_assets_t` of `assets.h`: drafts 1..=4 (`resolve`, `library_root`,
+/// `create`, `resolve_sample`) followed by draft 5 (`item_count`, `item_get`).
+#[repr(C)]
+pub struct OscairnHostAssetsDraft5 {
+    pub resolve: *const c_void,
+    pub library_root:
+        Option<unsafe extern "C" fn(*const c_void, *const c_char, *const c_char, *mut c_char, u32) -> bool>,
+    pub create: *const c_void,
+    pub resolve_sample: *const c_void,
+    pub item_count: Option<unsafe extern "C" fn(*const clap_host, *const c_char, u32) -> u32>,
+    pub item_get: Option<unsafe extern "C" fn(*const clap_host, u32, *mut OscairnItem) -> bool>,
+}
+
+/// Oscairn's plugin item-choice extension, `oscairn.item-choice/draft-1` (RFC 0052).
+#[repr(C)]
+pub struct OscairnPluginItemChoice {
+    pub set_item: Option<
+        unsafe extern "C" fn(
+            plugin: *const clap_plugin,
+            picker: *const c_char,
+            type_: *const c_char,
+            item: *const OscairnItem,
+            message: *mut c_char,
+            message_capacity: u32,
+        ) -> bool,
+    >,
+    pub get_item: Option<
+        unsafe extern "C" fn(
+            plugin: *const clap_plugin,
+            picker: *const c_char,
+            id: *mut c_char,
+            sha256: *mut c_char,
+        ) -> bool,
+    >,
+}
+
+const _: () = {
+    // Verify `OscairnHostAssetsDraft5` matches `oscairn_host_assets` for drafts 1..=4 plus
+    // draft 5's two trailing function pointers (`item_count`, `item_get`).
+    const PTR: usize = core::mem::size_of::<*const c_void>();
+    assert!(core::mem::size_of::<OscairnHostAssetsDraft5>() == 6 * PTR);
+    assert!(
+        core::mem::offset_of!(OscairnHostAssetsDraft5, resolve) == core::mem::offset_of!(oscairn_host_assets, resolve)
+    );
+    assert!(
+        core::mem::offset_of!(OscairnHostAssetsDraft5, library_root)
+            == core::mem::offset_of!(oscairn_host_assets, library_root)
+    );
+    assert!(
+        core::mem::offset_of!(OscairnHostAssetsDraft5, create) == core::mem::offset_of!(oscairn_host_assets, create)
+    );
+    assert!(
+        core::mem::offset_of!(OscairnHostAssetsDraft5, resolve_sample)
+            == core::mem::offset_of!(oscairn_host_assets, resolve_sample)
+    );
+    assert!(core::mem::offset_of!(OscairnHostAssetsDraft5, item_count) == 4 * PTR);
+    assert!(core::mem::offset_of!(OscairnHostAssetsDraft5, item_get) == 5 * PTR);
+
+    // Verify `OscairnItem` field offsets match `oscairn_item_t` of `assets.h`.
+    assert!(core::mem::offset_of!(OscairnItem, type_) == 0);
+    assert!(core::mem::offset_of!(OscairnItem, id) == 129);
+    assert!(core::mem::offset_of!(OscairnItem, name) == 129 + 65);
+    assert!(core::mem::offset_of!(OscairnItem, sha256) == 129 + 65 + 257);
+    assert!(core::mem::offset_of!(OscairnItem, library) == 129 + 65 + 257 + 65);
+    assert!(core::mem::offset_of!(OscairnItem, path) == 129 + 65 + 257 + 65 + 65);
+    assert!(core::mem::offset_of!(OscairnItem, version) == 1608);
+    assert!(core::mem::size_of::<OscairnItem>() == 1612);
+};
+
+pub const OSCAIRN_EXT_ASSETS_DRAFT_5: &CStr = c"oscairn.assets/draft-5";
+pub const OSCAIRN_EXT_ITEM_CHOICE: &CStr = c"oscairn.item-choice/draft-1";
+pub const MODEL_PICKER_ID: &str = "model";
+const OSCAIRN_ITEMS_MAX: u32 = 1024;
+
+/// Decode a NUL-terminated fixed-size C buffer from `OscairnItem` as UTF-8.
+fn item_text(buf: &[c_char]) -> Option<String> {
+    let end = buf.iter().position(|&c| c == 0)?;
+    let bytes: Vec<u8> = buf.get(..end)?.iter().map(|&c| c as u8).collect();
+    String::from_utf8(bytes).ok()
+}
+
+/// Asset libraries searched for `Models/*.json` under `oscairn.assets` drafts 2..=4 (fallback).
 const MODEL_LIBRARIES: [(&CStr, &CStr); 2] = [
     (c"org.oscairn.fm.models", c"1.0.0"),
     (c"org.oscairn.fm.user-models", c""),
@@ -388,9 +482,71 @@ const OSCAIRN_ASSETS_IDS: [&CStr; 3] = [
     ids::OSCAIRN_EXT_ASSETS_DRAFT_2,
 ];
 
-/// Folders to search for `Models/*.json`: under a host with `oscairn.assets`, the `Models` folder
-/// of each installed library in `MODEL_LIBRARIES`; otherwise `Oscairn FM/Models` and `Models`
-/// beside the `.clap` bundle.
+/// Lists FM model items via `oscairn.assets/draft-5`; returns `None` when the host does not offer
+/// draft 5.
+pub(crate) fn host_items(host: *const clap_host, refused: &mut Vec<String>) -> Option<Vec<Listed>> {
+    let get = unsafe { host.as_ref() }.and_then(|h| h.get_extension)?;
+    let assets = unsafe { get(host, OSCAIRN_EXT_ASSETS_DRAFT_5.as_ptr()) }.cast::<OscairnHostAssetsDraft5>();
+    let assets = unsafe { assets.as_ref() }?;
+    let (item_count, item_get) = (assets.item_count?, assets.item_get?);
+    let ty = std::ffi::CString::new(model::FORMAT).ok()?;
+    let count = unsafe { item_count(host, ty.as_ptr(), model::VERSION as u32) }.min(OSCAIRN_ITEMS_MAX);
+    let mut discovered: Vec<Listed> = Vec::new();
+    for index in 0..count {
+        // SAFETY: `OscairnItem` is plain C data; zero-initializing guarantees NUL termination.
+        let mut item: OscairnItem = unsafe { core::mem::zeroed() };
+        if !unsafe { item_get(host, index, &mut item) } {
+            break;
+        }
+        let (Some(id), Some(path), Some(sha256)) =
+            (item_text(&item.id), item_text(&item.path), item_text(&item.sha256))
+        else {
+            continue;
+        };
+        if id.is_empty() || path.is_empty() || id == model::BUILT_IN_ID {
+            continue;
+        }
+        match model::read(Path::new(&path)) {
+            Ok(m) => {
+                if m.id != id {
+                    refused.push(format!("{path}: id is {}, expected {id}", m.id));
+                    continue;
+                }
+                if discovered.iter().any(|l| l.id == m.id) {
+                    refused.push(format!("{path}: id {} is already loaded; keeping the first", m.id));
+                    continue;
+                }
+                discovered.push(Listed {
+                    id: m.id,
+                    name: m.name,
+                    sha256,
+                    path: Some(PathBuf::from(path)),
+                });
+            }
+            Err(e) => refused.push(e),
+        }
+    }
+    discovered.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut out = vec![Listed::built_in()];
+    for item in discovered {
+        if out.len() == model::MAX_MODELS {
+            if let Some(p) = &item.path {
+                refused.push(format!(
+                    "{}: more than {} models; this one and any after it are left out",
+                    p.display(),
+                    model::MAX_MODELS
+                ));
+            }
+            break;
+        }
+        out.push(item);
+    }
+    Some(out)
+}
+
+/// Folders to search for FM models on hosts without `oscairn.assets/draft-5`: under drafts 2..=4,
+/// the `Models` folder of each installed library in `MODEL_LIBRARIES`; otherwise `Oscairn FM/FMModels`,
+/// `Oscairn FM/Models`, `FMModels` and `Models` beside the `.clap` bundle.
 fn model_folders(host: *const clap_host) -> Vec<PathBuf> {
     let get = unsafe { host.as_ref() }.and_then(|h| h.get_extension);
     let assets = get.and_then(|get| {
@@ -424,9 +580,25 @@ fn model_folders(host: *const clap_host) -> Vec<PathBuf> {
         None => PLUGIN_PATH
             .get()
             .and_then(|p| p.parent())
-            .map(|d| vec![d.join("Oscairn FM").join("Models"), d.join("Models")])
+            .map(|d| {
+                vec![
+                    d.join("Oscairn FM").join("FMModels"),
+                    d.join("Oscairn FM").join("Models"),
+                    d.join("FMModels"),
+                    d.join("Models"),
+                ]
+            })
             .unwrap_or_default(),
     }
+}
+
+/// Discover models via `oscairn.assets/draft-5`, or fall back to `model_folders`.
+fn discover_models(host: *const clap_host, refused: &mut Vec<String>) -> Vec<Listed> {
+    if let Some(items) = host_items(host, refused) {
+        return items;
+    }
+    let folders = model_folders(host);
+    model::list(&folders, refused)
 }
 
 // ---- the plugin ---------------------------------------------------------------------------------
@@ -434,13 +606,16 @@ fn model_folders(host: *const clap_host) -> Vec<PathBuf> {
 unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
     let s = unsafe { this(p) };
     let mut host_params: *const clap_host_params = core::ptr::null();
+    let mut host_state: *const clap_host_state = core::ptr::null();
     let mut host_log: *const clap_host_log = core::ptr::null();
     if let Some(get) = unsafe { s.host.as_ref() }.and_then(|h| h.get_extension) {
         host_params = unsafe { get(s.host, CLAP_EXT_PARAMS.as_ptr()) }.cast();
+        host_state = unsafe { get(s.host, CLAP_EXT_STATE.as_ptr()) }.cast();
         host_log = unsafe { get(s.host, CLAP_EXT_LOG.as_ptr()) }.cast();
     }
-    let folders = model_folders(s.host);
-    s.init_models(host_params, host_log, &folders);
+    let mut refused = Vec::new();
+    let models = discover_models(s.host, &mut refused);
+    s.init_models(host_params, host_state, host_log, models, refused);
     true
 }
 
@@ -488,9 +663,7 @@ unsafe extern "C" fn process(p: *const clap_plugin, pr: *const clap_process) -> 
     }
 }
 
-unsafe extern "C" fn on_main_thread(p: *const clap_plugin) {
-    unsafe { this(p) }.apply_wanted_model();
-}
+unsafe extern "C" fn on_main_thread(_: *const clap_plugin) {}
 
 unsafe extern "C" fn get_extension(_: *const clap_plugin, id: *const c_char) -> *const c_void {
     let Some(id) = (!id.is_null()).then(|| unsafe { CStr::from_ptr(id) }) else {
@@ -513,6 +686,7 @@ unsafe extern "C" fn get_extension(_: *const clap_plugin, id: *const c_char) -> 
         x if x == ids::OSCAIRN_EXT_UI || x == ids::OSCAIRN_EXT_UI_DRAFT_5 || x == ids::OSCAIRN_EXT_UI_DRAFT_4 => {
             (&UI as *const oscairn_plugin_ui).cast()
         }
+        x if x == OSCAIRN_EXT_ITEM_CHOICE => (&ITEM_CHOICE as *const OscairnPluginItemChoice).cast(),
         _ => core::ptr::null(),
     };
     table
@@ -614,7 +788,7 @@ unsafe extern "C" fn params_info(p: *const clap_plugin, i: u32, info: *mut clap_
     let Some(info) = (unsafe { info.as_mut() }) else {
         return false;
     };
-    let flags = CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED;
+    let mut flags = CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED;
     let (id, name, module, min, max, def) = match PARAMS.get(i as usize) {
         Some(param) => {
             let module = match (param.op, param.id) {
@@ -631,6 +805,7 @@ unsafe extern "C" fn params_info(p: *const clap_plugin, i: u32, info: *mut clap_
         }
         None if i as usize == COUNT => (BUS_ID, "output_bus".into(), "Output".into(), 0, 8, 0),
         None if i as usize == COUNT + 1 => {
+            flags = CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_READONLY;
             let max = unsafe { this(p) }.model_count().saturating_sub(1).min(i16::MAX as u32) as i16;
             (MODEL_ID, "model".into(), "Model".into(), 0, max, 0)
         }
@@ -1133,6 +1308,117 @@ static UI: oscairn_plugin_ui = oscairn_plugin_ui {
     tab: None,
     param_tab: None,
     value_icon: None,
+};
+
+// ---- item-choice (oscairn.item-choice/draft-1, RFC 0052) ----------------------------------------
+
+unsafe extern "C" fn item_choice_set(
+    p: *const clap_plugin,
+    picker: *const c_char,
+    type_: *const c_char,
+    item: *const OscairnItem,
+    message: *mut c_char,
+    message_capacity: u32,
+) -> bool {
+    let refuse = |why: &str| {
+        fail(message, message_capacity, why);
+        false
+    };
+    if p.is_null() {
+        return refuse("null plugin");
+    }
+    let Some(picker) = (unsafe { text(picker) }) else {
+        return refuse("invalid picker id");
+    };
+    if picker != MODEL_PICKER_ID {
+        return refuse(&format!("unknown picker '{picker}'"));
+    }
+    let Some(type_) = (unsafe { text(type_) }) else {
+        return refuse("invalid item type");
+    };
+    if type_ != model::FORMAT {
+        return refuse(&format!("unsupported item type '{type_}'"));
+    }
+    let s = unsafe { this(p) };
+    if item.is_null() {
+        s.apply_item(LoadedModel::built_in(), None, None);
+        return true;
+    }
+    let item = unsafe { &*item };
+    if item.type_.first().copied().unwrap_or(0) != 0 {
+        match item_text(&item.type_) {
+            Some(ref t) if t == model::FORMAT => {}
+            _ => return refuse("item type does not match org.oscairn.fm.model"),
+        }
+    }
+    if item.version > model::VERSION as u32 {
+        return refuse(&format!(
+            "unsupported FM model version {}: this plugin reads version {}",
+            item.version,
+            model::VERSION
+        ));
+    }
+    let Some(id) = item_text(&item.id) else {
+        return refuse("invalid FM model item id");
+    };
+    if id.is_empty() || id == model::BUILT_IN_ID || !model::is_valid_id(&id) {
+        return refuse("invalid FM model item id");
+    }
+    let Some(sha256) = item_text(&item.sha256) else {
+        return refuse("invalid FM model item sha256");
+    };
+    let Some(path) = item_text(&item.path) else {
+        return refuse("invalid FM model item path");
+    };
+    if path.is_empty() {
+        return refuse("empty FM model item path");
+    }
+    let loaded = match model::read(Path::new(&path)) {
+        Ok(m) if m.id == id => m,
+        Ok(m) => {
+            let e = format!("{path}: its id is {}, expected {id}", m.id);
+            s.log(CLAP_LOG_ERROR, &format!("FM model refused: {e}"));
+            return refuse(&e);
+        }
+        Err(e) => {
+            s.log(CLAP_LOG_ERROR, &format!("FM model refused: {e}"));
+            return refuse(&e);
+        }
+    };
+    s.apply_item(loaded, Some((id, sha256)), Some(PathBuf::from(path)));
+    true
+}
+
+unsafe extern "C" fn item_choice_get(
+    p: *const clap_plugin,
+    picker: *const c_char,
+    id: *mut c_char,
+    sha256: *mut c_char,
+) -> bool {
+    if p.is_null() || picker.is_null() || id.is_null() || sha256.is_null() {
+        return false;
+    }
+    let Some(picker) = (unsafe { text(picker) }) else {
+        return false;
+    };
+    if picker != MODEL_PICKER_ID {
+        return false;
+    }
+    let s = unsafe { this(p) };
+    let Some((item_id, item_sha)) = s.active_item() else {
+        return false;
+    };
+    // SAFETY: RFC 0052 `get_item` gives 65-byte buffers for `id` and `sha256`.
+    copy(item_id.as_bytes(), unsafe { core::slice::from_raw_parts_mut(id, 65) });
+    copy(item_sha.as_bytes(), unsafe {
+        core::slice::from_raw_parts_mut(sha256, 65)
+    });
+    true
+}
+
+static ITEM_CHOICE: OscairnPluginItemChoice = OscairnPluginItemChoice {
+    set_item: Some(item_choice_set),
+    get_item: Some(item_choice_get),
 };
 
 // ---- factory and entry --------------------------------------------------------------------------

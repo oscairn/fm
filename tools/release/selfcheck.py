@@ -38,7 +38,7 @@ OBJECTS = {
          {'format': ('^oscairn\\.plugin-release$', None), 'version': (None, None),
           'package': (None, None), 'plugins': (None, None), 'builds': (None, None),
           'source': (None, None), 'dependencies': (None, None), 'assets': (None, None),
-          'layouts': (None, None), 'init': (None, None),
+          'examples': (None, None), 'layouts': (None, None), 'init': (None, None),
           'license': (r'^[A-Za-z0-9.+() -]{1,256}$', None),
           'licenseFiles': (None, None),
           'clap': (SEMVER, None), 'oscairnClap': (r'^[0-9a-f]{7,40}$', None)}),
@@ -71,6 +71,7 @@ ARRAY_ITEMS = {
     ('', 'builds'): 'builds',
     ('', 'licenseFiles'): 'licenseFiles',
     ('', 'assets'): 'assetPart',
+    ('', 'examples'): 'assetPart',
     ('plugins', 'assets'): 'assetRef',
     ('dependencies', 'assets'): 'assetRef',
     ('dependencies', 'packages'): 'packages',
@@ -374,19 +375,163 @@ def check_claims(manifest, bad):
                 bad(f'plugins: {p["id"]}: soundChanges has a character other than printable text and plain spaces')
 
 
+def check_examples(dist, manifest, bad):
+    """Verify manifest['examples'] matches EXAMPLE_LIBRARY_ID and Types/<PACKAGE_ID>/."""
+    c = conf()
+    lib_id = c.get('EXAMPLE_LIBRARY_ID', '').strip()
+    rows = manifest.get('examples')
+    if not lib_id:
+        if rows is not None:
+            bad('examples: manifest has examples, release.conf has no EXAMPLE_LIBRARY_ID')
+        return
+    if not rows or len(rows) != 1:
+        return bad('examples: release.conf has EXAMPLE_LIBRARY_ID and manifest does not list 1 example')
+    row = rows[0]
+    for key, want in (
+        ('id', lib_id),
+        ('version', c['EXAMPLE_LIBRARY_VERSION']),
+        ('name', c['EXAMPLE_LIBRARY_NAME']),
+        ('file', f"{lib_id}-{c['EXAMPLE_LIBRARY_VERSION']}.zip"),
+    ):
+        if row.get(key) != want:
+            bad(f'examples[0].{key}: {row.get(key)!r} != {want!r}')
+    path = os.path.join(dist, str(row.get('file', '')))
+    if not os.path.isfile(path):
+        return bad(f"examples[0]: {row.get('file')} not in {dist}")
+    if sha256(path) != row.get('sha256') or os.path.getsize(path) != row.get('size'):
+        bad(f"examples[0]: {row.get('file')}: sha256 or size mismatch")
+    with zipfile.ZipFile(path) as z:
+        data = {n: z.read(n) for n in z.namelist()}
+    types_dir = os.path.join(REPO, 'Types', c['PACKAGE_ID'])
+    repo = {}
+    for dirpath, dirnames, filenames in os.walk(types_dir):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
+        for fn in sorted(filenames):
+            if fn.startswith('.'):
+                continue
+            full = os.path.join(dirpath, fn)
+            rel = os.path.relpath(full, REPO).replace(os.sep, '/')
+            repo[rel] = open(full, 'rb').read()
+    if data != repo:
+        bad(f"examples[0]: archive entries do not match Types/{c['PACKAGE_ID']}/ of this commit")
+
+
+def check_model_manifest(dist, manifest, conf_path, bad):
+    """Self-check of a kind: models release manifest (schemas/model-release.schema.json)."""
+    c = conf(conf_path) if conf_path else None
+    required = ('format', 'version', 'kind', 'package', 'tags', 'modelsFor',
+                'library', 'source', 'license', 'licenseFiles')
+    if not isinstance(manifest, dict):
+        return bad('manifest: not an object')
+    for k in required:
+        if k not in manifest:
+            bad(f'manifest: missing required {k!r}')
+    for k in manifest:
+        if k not in required:
+            bad(f'manifest: unknown field {k!r}')
+    if manifest.get('format') != 'oscairn.model-release':
+        bad(f"manifest.format: {manifest.get('format')!r} != 'oscairn.model-release'")
+    if manifest.get('version') != 1 or isinstance(manifest.get('version'), bool):
+        bad(f"manifest.version: {manifest.get('version')!r} != 1")
+    if manifest.get('kind') != 'models':
+        bad(f"manifest.kind: {manifest.get('kind')!r} != 'models'")
+    if isinstance(manifest.get('package'), dict):
+        check_object('package', manifest['package'], 'manifest.package', bad)
+    else:
+        bad('manifest.package: not an object')
+    tags = manifest.get('tags')
+    if not isinstance(tags, list) or len(tags) > 16:
+        bad('manifest.tags: not an array of at most 16 items')
+    else:
+        for i, t in enumerate(tags):
+            if not isinstance(t, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}', t):
+                bad(f'manifest.tags[{i}]: invalid tag {t!r}')
+    mf = manifest.get('modelsFor')
+    if not isinstance(mf, dict):
+        bad('manifest.modelsFor: not an object')
+    else:
+        if 'id' not in mf:
+            bad("manifest.modelsFor: missing required 'id'")
+        for k, v in mf.items():
+            if k == 'id':
+                if not isinstance(v, str) or len(v) > 64 or not re.fullmatch(ID, v):
+                    bad(f'manifest.modelsFor.id: invalid {v!r}')
+            elif k == 'version':
+                if not isinstance(v, str) or len(v) > 32 or not re.fullmatch(SEMVER, v):
+                    bad(f'manifest.modelsFor.version: invalid {v!r}')
+            else:
+                bad(f'manifest.modelsFor: unknown field {k!r}')
+    lib = manifest.get('library')
+    if not isinstance(lib, dict):
+        bad('manifest.library: not an object')
+    else:
+        for k in ('file', 'sha256', 'size'):
+            if k not in lib:
+                bad(f'manifest.library: missing required {k!r}')
+        for k in lib:
+            if k not in ('file', 'sha256', 'size'):
+                bad(f'manifest.library: unknown field {k!r}')
+        if isinstance(lib.get('file'), str):
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}', lib['file']):
+                bad(f"manifest.library.file: invalid {lib['file']!r}")
+            lpath = os.path.join(dist, lib['file'])
+            if not os.path.isfile(lpath):
+                bad(f"manifest.library: {lib['file']} not in {dist}")
+            else:
+                if sha256(lpath) != lib.get('sha256') or os.path.getsize(lpath) != lib.get('size'):
+                    bad(f"manifest.library: {lib['file']}: sha256 or size mismatch")
+                with zipfile.ZipFile(lpath) as z:
+                    names = z.namelist()
+                    if not names:
+                        bad(f"manifest.library: {lib['file']} is empty")
+                    for n in names:
+                        if n.startswith('/') or '..' in n.split('/') or '\\' in n:
+                            bad(f'manifest.library: unsafe entry {n!r}')
+    src = manifest.get('source')
+    if not isinstance(src, dict):
+        bad('manifest.source: not an object')
+    else:
+        tag_pat = (r'^' + re.escape(c['TAG_PREFIX']) + r'v[0-9]+\.[0-9]+\.[0-9]+$'
+                   if c else r'^([A-Za-z0-9][A-Za-z0-9._-]{0,63}-)?v[0-9]+\.[0-9]+\.[0-9]+$')
+        if not isinstance(src.get('url'), str) or not re.fullmatch(r'https://github\.com/oscairn/[A-Za-z0-9._-]+', src['url']):
+            bad(f"manifest.source.url: invalid {src.get('url')!r}")
+        if not isinstance(src.get('revision'), str) or not re.fullmatch(r'[0-9a-f]{40}', src['revision']):
+            bad(f"manifest.source.revision: invalid {src.get('revision')!r}")
+        if not isinstance(src.get('tag'), str) or not re.fullmatch(tag_pat, src['tag']):
+            bad(f"manifest.source.tag: {src.get('tag')!r} does not match {tag_pat}")
+    if not isinstance(manifest.get('license'), str) or not re.fullmatch(r'[A-Za-z0-9.+() -]{1,256}', manifest['license']):
+        bad(f"manifest.license: invalid {manifest.get('license')!r}")
+    lfiles = manifest.get('licenseFiles')
+    if not isinstance(lfiles, list) or not 1 <= len(lfiles) <= 64:
+        bad('manifest.licenseFiles: not an array of 1..64 items')
+    else:
+        for i, row in enumerate(lfiles):
+            check_object('licenseFiles', row, f'manifest.licenseFiles[{i}]', bad)
+        check_files(dist, {'builds': [], 'licenseFiles': lfiles}, bad)
+
+
 def main():
-    if len(sys.argv) not in (2, 3):
-        sys.exit('usage: selfcheck.py <distdir> [manifest.json]')
-    dist = sys.argv[1]
-    path = sys.argv[2] if len(sys.argv) == 3 else os.path.join(dist, 'oscairn-release.json')
+    args = sys.argv[1:]
+    model_conf = None
+    if len(args) >= 2 and args[0] == '--model':
+        model_conf = args[1]
+        args = args[2:]
+    if len(args) not in (1, 2):
+        sys.exit('usage: selfcheck.py [--model <conf>] <distdir> [manifest.json]')
+    dist = args[0]
+    path = args[1] if len(args) == 2 else os.path.join(dist, 'oscairn-release.json')
     with open(path, encoding='utf-8') as f:
         manifest = json.load(f)
     problems = []
-    check_object('', manifest, 'manifest', problems.append)
-    check_files(dist, manifest, problems.append)
-    check_asset_parts(dist, manifest, problems.append)
-    check_layouts(dist, manifest, problems.append)
-    check_claims(manifest, problems.append)
+    if model_conf is not None or manifest.get('kind') == 'models':
+        check_model_manifest(dist, manifest, model_conf, problems.append)
+    else:
+        check_object('', manifest, 'manifest', problems.append)
+        check_files(dist, manifest, problems.append)
+        check_asset_parts(dist, manifest, problems.append)
+        check_examples(dist, manifest, problems.append)
+        check_layouts(dist, manifest, problems.append)
+        check_claims(manifest, problems.append)
     if problems:
         for p in problems:
             print(f'selfcheck: {p}', file=sys.stderr)

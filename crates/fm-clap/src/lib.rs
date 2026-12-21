@@ -16,4 +16,7 @@ pub mod state;
 #[cfg(test)]
 mod tests;
 
-pub use ffi::{clap_entry, PLUGIN_ID, PLUGIN_NAME};
+pub use ffi::{
+    clap_entry, OscairnHostAssetsDraft5, OscairnItem, OscairnPluginItemChoice, MODEL_PICKER_ID,
+    OSCAIRN_EXT_ASSETS_DRAFT_5, OSCAIRN_EXT_ITEM_CHOICE, PLUGIN_ID, PLUGIN_NAME,
+};

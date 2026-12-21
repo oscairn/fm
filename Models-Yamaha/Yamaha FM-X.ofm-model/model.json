@@ -1,9 +1,17 @@
 {
-  "kind": "org.oscairn.fm/model",
+  "format": "org.oscairn.fm.model",
   "version": 1,
-  "id": "org.oscairn.fm.yamaha-fm-x",
-  "name": "Yamaha FM-X",
-  "notes": "Measured Yamaha FM-X level, envelope, feedback, velocity and filter laws: -17.64 dBFS single-carrier reference on routing 1, 17-knot carrier level curve (levels 12-99), 32-knot modulator level curve (levels 6-99, relative to 4 pi rad), carrier self-feedback ratios, and 1.52 dB / 56.3 dB exponential attack rise.",
+  "info": {
+    "id": "org.oscairn.fm.yamaha-fm-x",
+    "name": "Yamaha FM-X",
+    "description": "Measured Yamaha FM-X level, envelope, feedback, velocity and filter laws: -17.64 dBFS single-carrier reference on routing 1, 17-knot carrier level curve (levels 12-99), 32-knot modulator level curve (levels 6-99, relative to 4 pi rad), carrier self-feedback ratios, and 1.52 dB / 56.3 dB exponential attack rise.",
+    "tags": [],
+    "color": "",
+    "revision": "",
+    "parent": "",
+    "hash": "",
+    "origin": null
+  },
   "carrier_full_dbfs": -17.64,
   "carrier_level_db": [
     -74.03, -70.67, -69.53, -68.86, -68.61, -65.8, -63.84, -63.38, -61.06,

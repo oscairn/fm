@@ -2,38 +2,53 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://oscairn.org/schemas/fm/model-v1.json",
   "title": "Oscairn FM model (version 1)",
-  "description": "An FM instrument model file for org.oscairn.fm. Every optional member left out takes the built-in Neutral model's value.",
+  "description": "An RFC 0052 FM instrument model item document (`<name>.ofm-model/model.json`) for org.oscairn.fm. Every optional member left out takes the built-in Oscairn model's value.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["kind", "version", "id", "name"],
+  "required": ["format", "version", "info"],
   "properties": {
-    "kind": {
-      "const": "org.oscairn.fm/model",
-      "description": "What the file is."
+    "format": {
+      "const": "org.oscairn.fm.model",
+      "description": "The RFC 0052 managed item type and document format."
     },
     "version": {
       "const": 1,
       "description": "The format version."
     },
-    "id": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 128,
-      "pattern": "^[A-Za-z0-9._-]+$",
-      "description": "The model's stable reverse-DNS identity. Saved states name the model by it."
-    },
-    "name": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 64,
-      "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
-      "description": "Display name shown by the plugin for the Model parameter."
-    },
-    "notes": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 4096,
-      "description": "Free text documenting where the model's values come from. Not read by the engine."
+    "info": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._-]+$",
+          "description": "The model's stable reverse-DNS identity. Saved states name the model by it."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+          "description": "Display name shown by the host and plugin."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Free text documenting where the model's values come from. Not read by the engine."
+        },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "color": { "type": "string" },
+        "revision": { "type": "string" },
+        "parent": { "type": "string" },
+        "hash": { "type": "string" },
+        "origin": { "type": ["object", "null"] }
+      }
     },
     "carrier_full_dbfs": {
       "type": "number",

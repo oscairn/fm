@@ -16,8 +16,9 @@ use fm_core::params::{index_of, COUNT, PARAMS};
 use fm_core::simd::Native;
 use fm_core::sound::Sound;
 use oscairn_clap_sys::clap_sys::events::*;
-use oscairn_clap_sys::clap_sys::ext::log::{clap_host_log, clap_log_severity, CLAP_LOG_ERROR, CLAP_LOG_WARNING};
+use oscairn_clap_sys::clap_sys::ext::log::{clap_host_log, clap_log_severity, CLAP_LOG_WARNING};
 use oscairn_clap_sys::clap_sys::ext::params::{clap_host_params, clap_param_rescan_flags, CLAP_PARAM_RESCAN_VALUES};
+use oscairn_clap_sys::clap_sys::ext::state::clap_host_state;
 use oscairn_clap_sys::clap_sys::process::*;
 use oscairn_clap_sys::{
     oscairn_voice_budget_context, oscairn_voice_budget_importance, oscairn_voice_budget_least,
@@ -35,10 +36,8 @@ const OUTS: usize = PORTS + 2;
 pub const BUS_ID: u32 = 10_000;
 /// The instrument model parameter's id.
 pub const MODEL_ID: u32 = 10_001;
-/// Parameters: every sound parameter, then the output bus, then the model selector.
+/// Parameters: every sound parameter, then the output bus, then the hidden legacy model parameter.
 pub const PARAM_COUNT: usize = COUNT + 2;
-/// `want_model` when no model switch has been requested.
-const NO_MODEL: u32 = u32::MAX;
 /// Notes the instance keeps track of (voices, notes waiting out a key-on delay, mono keys kept).
 const NOTES: usize = 320;
 /// Core events a stretch of a block takes (a stretch ends early before an event that might not fit).
@@ -132,11 +131,13 @@ pub struct Main {
     pub max_frames: u32,
     /// Host extensions queried at `init`.
     pub host_params: *const clap_host_params,
+    pub host_state: *const clap_host_state,
     pub host_log: *const clap_host_log,
-    /// Listed models (`Neutral` at index 0, then discovered `Models/*.json` sorted by `id`).
+    /// Listed models (`Oscairn` at index 0, then discovered items sorted by `id`).
     pub models: Vec<Listed>,
-    /// Loaded model index and data.
+    /// Loaded model index, active item `(id, sha256)` (`None` for built-in `Oscairn`), and data.
     pub model_index: usize,
+    pub active_item: Option<(String, String)>,
     pub model_data: Model,
     /// Slot of `ModelSwap` currently owned by the main thread.
     model_write_slot: usize,
@@ -278,8 +279,6 @@ pub struct Plugin {
     /// Loaded model index and listed model count (readable from either thread).
     model_index: AtomicU32,
     model_count: AtomicU32,
-    /// Requested model index from `process` or `flush` (`NO_MODEL` when none).
-    want_model: AtomicU32,
     model_swap: Box<ModelSwap>,
 }
 
@@ -329,9 +328,11 @@ impl Plugin {
                 rate: 48000.0,
                 max_frames: 0,
                 host_params: core::ptr::null(),
+                host_state: core::ptr::null(),
                 host_log: core::ptr::null(),
                 models: model::list(&[], &mut Vec::new()),
                 model_index: 0,
+                active_item: None,
                 model_data: Model::neutral(),
                 model_write_slot: 0,
             }),
@@ -368,7 +369,6 @@ impl Plugin {
             }),
             model_index: AtomicU32::new(0),
             model_count: AtomicU32::new(1),
-            want_model: AtomicU32::new(NO_MODEL),
             model_swap: Box::new(ModelSwap::new()),
         })
     }
@@ -446,7 +446,7 @@ impl Plugin {
     // ---- models --------------------------------------------------------------------------------
 
     /// Main thread: log a message via `CLAP_EXT_LOG` or stderr.
-    fn log(&self, severity: clap_log_severity, msg: &str) {
+    pub(crate) fn log(&self, severity: clap_log_severity, msg: &str) {
         let m = unsafe { self.main() };
         let log_fn = unsafe { m.host_log.as_ref() }.and_then(|l| l.log);
         match (log_fn, CString::new(msg)) {
@@ -463,25 +463,35 @@ impl Plugin {
         }
     }
 
-    /// Main thread: record host extensions and discover models in `folders`.
+    /// Main thread: tell the host the plugin's state changed (`CLAP_EXT_STATE::mark_dirty`).
+    pub fn mark_dirty(&self) {
+        let m = unsafe { self.main() };
+        if let Some(mark_dirty) = unsafe { m.host_state.as_ref() }.and_then(|h| h.mark_dirty) {
+            unsafe { mark_dirty(self.host) };
+        }
+    }
+
+    /// Main thread: record host extensions and install discovered models.
     pub fn init_models(
         &self,
         host_params: *const clap_host_params,
+        host_state: *const clap_host_state,
         host_log: *const clap_host_log,
-        folders: &[PathBuf],
+        models: Vec<Listed>,
+        refused: Vec<String>,
     ) {
         let m = unsafe { self.main() };
         m.host_params = host_params;
+        m.host_state = host_state;
         m.host_log = host_log;
-        let mut refused = Vec::new();
-        m.models = model::list(folders, &mut refused);
+        m.models = models;
         self.model_count.store(m.models.len() as u32, Relaxed);
         for reason in refused {
             self.log(CLAP_LOG_WARNING, &format!("FM model refused: {reason}"));
         }
     }
 
-    /// Number of listed models (at least 1: `Neutral`).
+    /// Number of listed models (at least 1: `Oscairn`).
     pub fn model_count(&self) -> u32 {
         self.model_count.load(Relaxed).max(1)
     }
@@ -510,12 +520,11 @@ impl Plugin {
         text.parse::<usize>().ok().filter(|&i| i < m.models.len())
     }
 
-    /// Audio or main thread: record a requested model index and ask the host for `on_main_thread`.
-    fn ask_for_model(&self, index: u32) {
-        self.want_model.store(index, Relaxed);
-        if let Some(cb) = unsafe { self.host.as_ref() }.and_then(|h| h.request_callback) {
-            unsafe { cb(self.host) };
-        }
+    /// Main thread: active item `(id, sha256)` for `oscairn.item-choice/draft-1::get_item`, or
+    /// `None` when built-in `Oscairn` is active.
+    pub fn active_item(&self) -> Option<(String, String)> {
+        let m = unsafe { self.main() };
+        m.active_item.clone()
     }
 
     /// Main thread: publish `model` to the audio thread via the wait-free triple buffer.
@@ -547,44 +556,38 @@ impl Plugin {
         }
     }
 
-    /// Main thread: apply any model requested from `process` or `flush`.
-    pub fn apply_wanted_model(&self) {
-        let want = self.want_model.swap(NO_MODEL, Relaxed);
-        if want != NO_MODEL {
-            let _ = self.select_model(want as usize);
-        }
-    }
-
-    /// Main thread: read and validate listed model `index` and hand it to the engine.
-    pub fn select_model(&self, index: usize) -> Result<(), String> {
+    /// Main thread: install a validated model chosen via `oscairn.item-choice/draft-1::set_item`
+    /// (`active_item: None` for built-in `Oscairn`), lock-free to the audio thread.
+    pub fn apply_item(&self, lm: LoadedModel, active_item: Option<(String, String)>, path: Option<PathBuf>) {
         let m = unsafe { self.main() };
-        let loaded = match m.models.get(index) {
-            None => Err(format!("there is no FM model {index}")),
-            Some(Listed { path: None, .. }) => Ok(LoadedModel::built_in()),
-            Some(Listed {
-                path: Some(path), id, ..
-            }) => model::read(path).and_then(|lm| {
-                if &lm.id == id {
-                    Ok(lm)
+        let index = match &active_item {
+            None => 0,
+            Some((id, sha)) => {
+                if let Some(pos) = m.models.iter().position(|l| l.id == *id) {
+                    if let Some(entry) = m.models.get_mut(pos) {
+                        entry.name = lm.name.clone();
+                        entry.sha256 = sha.clone();
+                        if path.is_some() {
+                            entry.path = path;
+                        }
+                    }
+                    pos
+                } else if m.models.len() < model::MAX_MODELS {
+                    m.models.push(Listed {
+                        id: id.clone(),
+                        name: lm.name.clone(),
+                        sha256: sha.clone(),
+                        path,
+                    });
+                    self.model_count.store(m.models.len() as u32, Relaxed);
+                    m.models.len() - 1
                 } else {
-                    Err(format!(
-                        "{}: its id changed to {} since it was listed",
-                        path.display(),
-                        lm.id
-                    ))
+                    0
                 }
-            }),
-        };
-        let lm = match loaded {
-            Ok(lm) => lm,
-            Err(e) => {
-                self.log(CLAP_LOG_ERROR, &format!("FM model refused: {e}"));
-                self.model_index.store(m.model_index as u32, Relaxed);
-                self.rescan(CLAP_PARAM_RESCAN_VALUES);
-                return Err(e);
             }
         };
         m.model_index = index;
+        m.active_item = active_item;
         m.model_data = lm.model;
         self.model_index.store(index as u32, Relaxed);
         if self.active.load(Relaxed) {
@@ -594,7 +597,8 @@ impl Plugin {
             self.model_dirty.store(false, Release);
             self.exclusive(|a| a.engine.set_model(lm.model));
         }
-        Ok(())
+        self.rescan(CLAP_PARAM_RESCAN_VALUES);
+        self.mark_dirty();
     }
 
     /// Every note ends at once and silently (CLAP reset: no NOTE_END for them afterwards).
@@ -736,15 +740,15 @@ impl Plugin {
     /// the main bus).
     pub fn save(&self, only: Option<usize>) -> Option<Vec<u8>> {
         let m = unsafe { self.main() };
-        let model = if m.model_index == 0 {
-            None
-        } else {
-            m.models.get(m.model_index).map(|l| l.id.clone())
+        let (model, model_sha256) = match &m.active_item {
+            None => (None, None),
+            Some((id, sha)) => (Some(id.clone()), (!sha.is_empty()).then(|| sha.clone())),
         };
         let mut st = State {
             sounds: Default::default(),
             selected: [0; 16],
             model,
+            model_sha256,
         };
         for (s, saved) in st.sounds.iter_mut().enumerate() {
             let slot = self.slots.get(s)?;
@@ -770,47 +774,74 @@ impl Plugin {
 
     /// Main thread: loads a whole state; the notes sounding end (their NOTE_ENDs at the next block).
     pub fn load(&self, st: State) {
+        let mut refused = Vec::new();
+        if let Some(host_listed) = crate::ffi::host_items(self.host, &mut refused) {
+            let m = unsafe { self.main() };
+            m.models = host_listed;
+            self.model_count.store(m.models.len() as u32, Relaxed);
+            for reason in refused {
+                self.log(CLAP_LOG_WARNING, &format!("FM model refused: {reason}"));
+            }
+        }
         let m = unsafe { self.main() };
-        let (target_idx, target_model) = match st.model.as_deref() {
-            None | Some(model::BUILT_IN_ID) => (0usize, Model::neutral()),
-            Some(id) => match m.models.iter().position(|l| l.id == id) {
-                Some(idx) => match m.models.get(idx).and_then(|l| l.path.as_deref()) {
-                    Some(path) => match model::read(path) {
-                        Ok(lm) if lm.id == id => (idx, lm.model),
-                        Ok(lm) => {
-                            self.log(
-                                CLAP_LOG_WARNING,
-                                &format!(
-                                    "FM model {id} refused ({}: id changed to {}); falling back to Neutral",
-                                    path.display(),
-                                    lm.id
-                                ),
-                            );
-                            (0, Model::neutral())
-                        }
-                        Err(e) => {
-                            self.log(
-                                CLAP_LOG_WARNING,
-                                &format!("FM model {id} refused ({e}); falling back to Neutral"),
-                            );
-                            (0, Model::neutral())
-                        }
+        let (target_idx, target_model, target_item) = match st.model.as_deref() {
+            None | Some(model::BUILT_IN_ID) => (0usize, Model::neutral(), None),
+            Some(id) => {
+                let pos = st
+                    .model_sha256
+                    .as_deref()
+                    .and_then(|sha| m.models.iter().position(|l| l.id == id && l.sha256 == sha))
+                    .or_else(|| m.models.iter().position(|l| l.id == id));
+                match pos {
+                    Some(idx) => match m.models.get(idx) {
+                        Some(Listed {
+                            path: Some(path),
+                            sha256,
+                            ..
+                        }) => match model::read(path) {
+                            Ok(lm) if lm.id == id => {
+                                let sha = if !sha256.is_empty() {
+                                    sha256.clone()
+                                } else {
+                                    st.model_sha256.clone().unwrap_or_default()
+                                };
+                                (idx, lm.model, Some((id.to_string(), sha)))
+                            }
+                            Ok(lm) => {
+                                self.log(
+                                    CLAP_LOG_WARNING,
+                                    &format!(
+                                        "FM model {id} refused ({}: id changed to {}); falling back to Oscairn",
+                                        path.display(),
+                                        lm.id
+                                    ),
+                                );
+                                (0, Model::neutral(), None)
+                            }
+                            Err(e) => {
+                                self.log(
+                                    CLAP_LOG_WARNING,
+                                    &format!("FM model {id} refused ({e}); falling back to Oscairn"),
+                                );
+                                (0, Model::neutral(), None)
+                            }
+                        },
+                        _ => (0, Model::neutral(), None),
                     },
-                    None => (0, Model::neutral()),
-                },
-                None => {
-                    self.log(
-                        CLAP_LOG_WARNING,
-                        &format!("FM model {id} is not installed; falling back to Neutral"),
-                    );
-                    (0, Model::neutral())
+                    None => {
+                        self.log(
+                            CLAP_LOG_WARNING,
+                            &format!("FM model {id} is not installed; falling back to Oscairn"),
+                        );
+                        (0, Model::neutral(), None)
+                    }
                 }
-            },
+            }
         };
         m.model_index = target_idx;
+        m.active_item = target_item;
         m.model_data = target_model;
         self.model_index.store(target_idx as u32, Relaxed);
-        self.want_model.store(NO_MODEL, Relaxed);
         self.model_swap.clear_dirty();
         self.model_dirty.store(false, Release);
         self.exclusive(|a| {
@@ -891,10 +922,7 @@ impl Plugin {
     /// A PARAM_VALUE for the sound `channel` selects (-1: every sound some channel selects).
     fn param(&self, a: &mut Audio, id: u32, channel: i16, value: f64) {
         if id == MODEL_ID {
-            let max = self.model_count.load(Relaxed).saturating_sub(1).min(i16::MAX as u32) as i16;
-            if let Some(v) = raw(value, 0, max) {
-                self.ask_for_model(v as u32);
-            }
+            // Hidden read-only legacy parameter; models are chosen via oscairn.item-choice/draft-1.
             return;
         }
         let targets = if (0..16).contains(&channel) {

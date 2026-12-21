@@ -1112,4 +1112,4 @@ row says No. See [models.md](models.md).
 | 1776 | op8.slfo_ratio2 | Operator 8 | 0 | 127 | 127 | yes | 0 to 127 (127 is 128) | none | No | As opN.slfo_ratio1, destination 2 |
 | 1777 | op8.slfo_ratio3 | Operator 8 | 0 | 127 | 127 | yes | 0 to 127 (127 is 128) | none | No | As opN.slfo_ratio1, destination 3 |
 | 10000 | output_bus | Output | 0 | 8 | 0 | yes | 0 main, 1 to 8 bus n | none | No | the output bus the sound plays on: 0 main, n the stereo output port n; text `Main` or `Bus n` |
-| 10001 | model | Model | 0 | 0 | 0 | yes | 0 `Neutral`, 1..N-1 installed models sorted by id (max is dynamic, N-1) | none | No | selects the active instrument model (`docs/models.md`); saved by stable model id in states; sounding notes latch the model they started with |
+| 10001 | model | Model | 0 | 0 | 0 | yes | 0 `Oscairn`, 1..N-1 installed models sorted by id (max is dynamic, N-1) | none | No | hidden read-only legacy parameter reflecting the active instrument model chosen via `oscairn.item-choice/draft-1` (`docs/models.md`); saved by stable model id in states; sounding notes latch the model they started with |
