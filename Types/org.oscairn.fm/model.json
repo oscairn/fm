@@ -10,7 +10,7 @@
     "format": "org.oscairn.fm.model"
   },
   "storage": "managed",
-  "folder": "FMModels",
+  "folder": "Items/org.oscairn.fm.model",
   "identity": "id",
   "fields": []
 }

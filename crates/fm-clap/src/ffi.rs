@@ -546,8 +546,9 @@ pub(crate) fn host_items(host: *const clap_host, refused: &mut Vec<String>) -> O
 }
 
 /// Folders to search for FM models on hosts without `oscairn.assets/draft-5`: under drafts 2..=4,
-/// the `Models` folder of each installed library in `MODEL_LIBRARIES`; otherwise `Oscairn FM/FMModels`,
-/// `Oscairn FM/Models`, `FMModels` and `Models` beside the `.clap` bundle.
+/// the `Models` folder of each installed library in `MODEL_LIBRARIES`; otherwise
+/// `Oscairn FM/Items/org.oscairn.fm.model`, `Oscairn FM/Models`, `Items/org.oscairn.fm.model` and
+/// `Models` beside the `.clap` bundle.
 fn model_folders(host: *const clap_host) -> Vec<PathBuf> {
     let get = unsafe { host.as_ref() }.and_then(|h| h.get_extension);
     let assets = get.and_then(|get| {
@@ -583,9 +584,9 @@ fn model_folders(host: *const clap_host) -> Vec<PathBuf> {
             .and_then(|p| p.parent())
             .map(|d| {
                 vec![
-                    d.join("Oscairn FM").join("FMModels"),
+                    d.join("Oscairn FM").join("Items").join("org.oscairn.fm.model"),
                     d.join("Oscairn FM").join("Models"),
-                    d.join("FMModels"),
+                    d.join("Items").join("org.oscairn.fm.model"),
                     d.join("Models"),
                 ]
             })

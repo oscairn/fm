@@ -152,8 +152,8 @@ When an instance starts (`init`), it lists `Oscairn` at index 0 and discovers in
   `org.oscairn.fm.model`, version 1.
 - **Under older Oscairn hosts** (`oscairn.assets` draft 2 to 4): `library_root` for
   `org.oscairn.fm.models` (version `1.0.0` or later) and `org.oscairn.fm.user-models`.
-- **Under any other CLAP host:** `Oscairn FM/FMModels`, `Oscairn FM/Models`, `FMModels`, and
-  `Models` beside the `.clap` bundle.
+- **Under any other CLAP host:** `Oscairn FM/Items/org.oscairn.fm.model`, `Oscairn FM/Models`,
+  `Items/org.oscairn.fm.model`, and `Models` beside the `.clap` bundle.
 
 Valid models are deduplicated by `id` (keeping the first seen), sorted by `id` after `Oscairn`,
 and capped at 64 models (`MAX_MODELS`). Refused files are logged via `CLAP_EXT_LOG` (or stderr).
