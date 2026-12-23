@@ -135,11 +135,10 @@ def build(clap, c):
     version, outputs, state = read_build(clap, c['PACKAGE_ID'])
     item_id = c['INIT_SOUND']
     revision = subprocess.run(('git', '-C', REPO, 'rev-parse', 'HEAD'), capture_output=True, text=True, check=True).stdout.strip()
-    node_files = {  # the node's saved state, under nodes/node-1/ (PreparedInstrument 8-slot pool)
-        'snapshot': b'pool 1\n1 "Init"\n0\n0\n0\n0\n0\n0\n0\n0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \n',
-        '0/snapshot': b'state 1\n',
-        '0/state/plugin.id': c['PACKAGE_ID'].encode(),
-        '0/state/state.clap': state,
+    node_files = {  # the node's saved state, under nodes/node-1/ (oscairn.sound-contexts plugin: direct state snapshot)
+        'snapshot': b'state 1\n',
+        'state/plugin.id': c['PACKAGE_ID'].encode(),
+        'state/state.clap': state,
     }
     node = {'key': 'node-1', 'name': SOUND_NAME,
             'plugin': {'format': 'clap', 'id': c['PACKAGE_ID'], 'version': version, 'pathHint': c['NAME'] + '.clap'},
