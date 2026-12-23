@@ -139,7 +139,7 @@ and exits non-zero when a file is refused.
 
 - The main plugin package (`org.oscairn.fm`, `tools/release/release.conf`) declares the
   `org.oscairn.fm.model` managed item type (`Types/org.oscairn.fm/model.json`) in its Format 4
-  library part (`org.oscairn.fm.types`).
+  init library part (`org.oscairn.fm.init`).
 - The Yamaha FM-X model ships separately as `org.oscairn.fm.yamaha` (`kind: "models"`,
   `tools/release/models/yamaha.conf`, tagged `yamaha-v*`), built by
   `.github/workflows/release-models.yml` and `tools/release/manifest.py --model`.

@@ -192,9 +192,13 @@ def check_files(dist, manifest, bad):
 
 def check_init(dist, manifest, bad):
     """The init library is a file of the release (not another one), as the import checks: its sha256 and size,
-    that it is a library archive whose id dependencies.packages names, and that it holds the sound."""
+    that it is a library archive whose id dependencies.packages names, that it holds the sound, and
+    that it declares Types/<PACKAGE_ID>/model.json matching the repository."""
+    c = conf()
     init = manifest.get('init')
     if not init:
+        if c.get('INIT_FILE'):
+            bad('init: release.conf has INIT_FILE, but manifest has no init entry')
         return
     library = init.get('library', {})
     if library.get('file') in {os.path.basename(r['file']) for r in manifest.get('builds', []) + manifest.get('licenseFiles', [])}:
@@ -209,6 +213,20 @@ def check_init(dist, manifest, bad):
     try:
         with zipfile.ZipFile(path) as z:
             held = json.loads(z.read('library.json'))
+            names = z.namelist()
+            type_path = f"Types/{c['PACKAGE_ID']}/model.json"
+            if type_path not in names:
+                bad(f'init: missing {type_path}')
+            else:
+                raw_type = z.read(type_path)
+                repo_type = open(os.path.join(REPO, type_path), 'rb').read()
+                if raw_type != repo_type:
+                    bad(f'init: {type_path} does not match repo')
+                tdoc = json.loads(raw_type.decode('utf-8'))
+                tid = tdoc.get('id', '')
+                expected_folder = f'Items/{tid}'
+                if tdoc.get('folder') != expected_folder:
+                    bad(f"init: {type_path} folder is {tdoc.get('folder')!r}, expected {expected_folder!r}")
     except (zipfile.BadZipFile, KeyError, ValueError) as e:
         return bad(f"init: {library['file']} is not a library archive: {e}")
     if held.get('id') not in [n.get('id') for n in manifest.get('dependencies', {}).get('packages', [])]:

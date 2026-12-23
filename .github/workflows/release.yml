@@ -102,11 +102,20 @@ jobs:
           set -euo pipefail
           . tools/release/release.conf
           python3 tools/release/check_deps.py "dist/$NAME-${{ matrix.name }}.clap" '${{ matrix.name }}'
+      - name: Init library
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          set -euo pipefail
+          . tools/release/release.conf
+          if [ -n "${INIT_FILE:-}" ]; then
+            python3 tools/release/init_library.py "dist/$NAME-${{ matrix.name }}.clap" "dist/$INIT_FILE"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: clap-${{ matrix.name }}
           path: |
             dist/*.clap
+            dist/*.olib
 
   # The FANTOM runs the linux-arm64 file: the device image's glibc (2.44) and libstdc++ are newer than the runner's, and the
   # allowlist check below is the image's own (oscairn docs/plugin-porting.md, "The Linux allowlist"). A device with its own build
@@ -176,7 +185,7 @@ jobs:
             --verify-tag \
             --title "$TAG" \
             --notes "Install from the Catalog in Oscairn (official repository), or download the signed package: https://github.com/oscairn/packages/raw/main/packages/$PACKAGE_ID/${TAG#v}.olib (available once this version is imported)." \
-            dist/*.clap dist/*.zip dist/licenses.tar.gz dist/oscairn-release.json
+            dist/*.clap $(ls dist/*.zip dist/*.olib 2>/dev/null || true) dist/licenses.tar.gz dist/oscairn-release.json
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
@@ -187,5 +196,6 @@ jobs:
           path: |
             dist/*.clap
             dist/*.zip
+            dist/*.olib
             dist/licenses.tar.gz
             dist/oscairn-release.json
