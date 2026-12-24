@@ -1014,6 +1014,10 @@ unsafe extern "C" fn contexts_prepare(
             return refuse("invalid parameter");
         }
     }
+    // else its saved state would not load
+    if sound.check().is_err() {
+        return refuse("cutoff break points not ascending");
+    }
     unsafe { this(p) }
         .publish(name, &sound, bus)
         .unwrap_or_else(|| refuse("no free sound context"))
