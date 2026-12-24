@@ -968,6 +968,31 @@ mod tests {
         assert_eq!(not_played(&s, 4), None);
     }
 
+    /// Type 18 with 6 (measured on this part type at ratio +32): a staircase through its family's
+    /// eight levels, stepping up at the wheel's 39, 64, 82, 96, 106, 115 and 122; played on a box and
+    /// on a key box (a stock part's key box 1 on destination 20 uses it).
+    #[test]
+    fn type_18_with_6_is_measured() {
+        let c = curve(0, 18, 6, 0).expect("measured");
+        let at = |v: u8| curve_at(c, controller(v));
+        let steps = [0, 38, 39, 63, 64, 81, 82, 95, 96, 105, 106, 114, 115, 121, 122, 127].map(at);
+        let want: [i16; 16] = [
+            0, 0, 341, 341, 541, 541, 683, 683, 793, 793, 882, 882, 958, 958, 1024, 1024,
+        ];
+        assert_eq!(steps, want.map(f32::from));
+        assert_eq!(
+            not_played(&sound("box1_dst=54 box1_ratio=32 box1_curve=18 box1_p1=6"), 0),
+            None
+        );
+        let k = sound("key_box1_dst=20 key_box1_ratio=127 key_box1_curve=18 key_box1_p1=6");
+        assert_eq!(key_not_played(&k, 0), None);
+        assert!(key_not_played(
+            &sound("key_box1_dst=20 key_box1_ratio=127 key_box1_curve=18 key_box1_p1=5"),
+            0
+        )
+        .is_some());
+    }
+
     /// The envelope time boxes measured in round five, each box matched to the stored value whose
     /// take it reproduces: the filter envelope's attack, decay (both decays) and release times
     /// (99-101) 128 steps a full box within 0-127 (16 and 32 steps from 56, -32 to 24); the common
