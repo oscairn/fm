@@ -86,7 +86,8 @@ impl Sound {
             .map(|(p, &v)| (p, v))
     }
 
-    fn check(&self) -> Result<(), Error> {
+    /// Whether the values fit together (the cutoff scaling break points ascend), which `set` alone does not ensure.
+    pub fn check(&self) -> Result<(), Error> {
         let b = self.v.get(BREAKS..BREAKS + 4).ok_or(Error::Breaks)?;
         if b.windows(2).all(|w| matches!(w, [a, c] if a < c)) {
             Ok(())

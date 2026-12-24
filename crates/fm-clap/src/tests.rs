@@ -762,6 +762,45 @@ fn snapshot_save_and_prepare_round_trip() {
 }
 
 #[test]
+fn prepare_refuses_break_points_out_of_order() {
+    let a = Inst::new();
+    let c = a.contexts();
+    // the ids of cutoff_break1 to 4 are 126 to 129, their defaults 36, 48, 60 and 72
+    let prepare = |values: &[(u32, f64)]| {
+        let values: Vec<_> = values
+            .iter()
+            .map(|&(id, value)| oscairn_sound_parameter { id, value })
+            .collect();
+        let mut msg = [0 as c_char; 128];
+        let id = unsafe {
+            c.prepare.unwrap()(
+                a.p,
+                c"breaks".as_ptr(),
+                values.as_ptr(),
+                values.len() as u32,
+                core::ptr::null(),
+                core::ptr::null(),
+                msg.as_mut_ptr(),
+                128,
+            )
+        };
+        (id, unsafe { CStr::from_ptr(msg.as_ptr()) }.to_owned())
+    };
+    for bad in [&[(126, 60.0)][..], &[(126, 48.0)], &[(129, 60.0)]] {
+        let (id, why) = prepare(bad);
+        assert_eq!(id, u32::MAX, "{bad:?}");
+        assert_eq!(why.as_c_str(), c"cutoff break points not ascending");
+    }
+    // only the final values count: on the way these are out of order
+    let (id, why) = prepare(&[(126, 60.0), (127, 61.0), (128, 62.0)]);
+    assert_ne!(id, u32::MAX, "{why:?}");
+    let saved = a.save();
+    let b = Inst::new();
+    assert!(b.load(&saved));
+    assert_eq!(b.save(), saved);
+}
+
+#[test]
 fn state_round_trip_and_a_load_owes_its_note_ends() {
     let mut a = Inst::new();
     let x = a.prepare(c"lead", LEAD);
