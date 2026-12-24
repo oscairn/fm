@@ -2,6 +2,7 @@
 //! fmbench: the engine's cost, timing and coverage tool.
 //!
 //!   fmbench time [BLOCKS]        time a block on this machine: the engine's cases at 0-64 voices
+//!                                (with heavy cases: the resonant form, pitch envelopes, both LFOs, the filter)
 //!   fmbench check                random notes for a while: fails on a non-finite or subnormal sample
 //!   fmbench coverage SOUND       the sound's parameters the engine does not play (text or binary form)
 //!   fmbench engine VOICES BLOCKS ROUTING [OPS] [native|scalar] [FORMS] [SOUNDS]
@@ -100,8 +101,8 @@ fn engine(routing: u32, ops: u32, voices: usize, forms: &str, sounds: usize) -> 
 fn time(blocks: usize) {
     println!("time a 128-frame block at 48 kHz (wall clock, microseconds), {blocks} blocks a case");
     println!(
-        "{:<30} {:>6} {:>9} {:>9} {:>9} {:>9} {:>11}",
-        "case", "voices", "mean", "median", "p99", "max", "mean/voice"
+        "{:<30} {:>6} {:>9} {:>9} {:>9} {:>9} {:>11} {:>11}",
+        "case", "voices", "mean", "median", "p99", "max", "mean/voice", "over rest"
     );
     let cases = [
         ("eight operators, routing 12", 12, 8, "sine"),
@@ -116,6 +117,9 @@ fn time(blocks: usize) {
         ("filter, every modulator", 12, 8, "odd+fx"),
         ("pan", 12, 8, "sine+pan"),
         ("controllers, every box", 12, 8, "odd+fx+ctl"),
+        ("heavy: res, pitch EG, LFOs", 12, 8, "heavy"),
+        ("heavy, filter, every LFO", 12, 8, "heavy+fx"),
+        ("heavy, filter, routing 80", 80, 8, "heavy+fx"),
     ];
     let mut rows: Vec<(String, Box<Engine>, usize)> = Vec::new();
     for (name, routing, ops, forms) in cases {
@@ -129,6 +133,8 @@ fn time(blocks: usize) {
         let name = format!("routing 12, {sounds} sounds");
         rows.push((name, engine(12, 8, voices, "sine", sounds), voices * sounds));
     }
+    // "over rest": (mean - the case's mean at no voice) a voice, the cost one more voice adds
+    let mut rest = 0.0;
     for (name, mut e, voices) in rows {
         let mut t = Vec::with_capacity(blocks);
         for _ in 0..blocks {
@@ -140,12 +146,16 @@ fn time(blocks: usize) {
         t.sort_by(f64::total_cmp);
         let mean = t.iter().sum::<f64>() / blocks as f64;
         let at = |q: f64| t[((blocks as f64 - 1.0) * q) as usize];
+        if voices == 0 {
+            rest = mean;
+        }
         println!(
-            "{name:<30} {voices:>6} {mean:>9.2} {:>9.2} {:>9.2} {:>9.2} {:>11.2}",
+            "{name:<30} {voices:>6} {mean:>9.2} {:>9.2} {:>9.2} {:>9.2} {:>11.2} {:>11.2}",
             at(0.5),
             at(0.99),
             t[blocks - 1],
-            mean / voices.max(1) as f64
+            mean / voices.max(1) as f64,
+            (mean - rest) / voices.max(1) as f64
         );
     }
 }

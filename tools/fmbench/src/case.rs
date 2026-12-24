@@ -8,7 +8,7 @@ fn case_form(forms: &str, o: usize) -> (usize, usize, usize) {
     match forms {
         "all" => (1, 3, 0),
         "odd" => (3, 3, 0),
-        "res" => (5, 7, 3),
+        "res" | "heavy" => (5, 7, 3),
         "mixed" => (MIXED[o - 1].0, MIXED[o - 1].1, 4 + 3 * o),
         _ => (0, 0, 0),
     }
@@ -61,7 +61,10 @@ pub fn case_text(routing: u32, ops: u32, forms: &str) -> String {
         Some(p) => (p.trim_end_matches('+'), true),
         None => (post, false),
     };
-    let pitch = forms == "pitch";
+    // heavy: the resonant form with the pitch envelopes, the voice LFO (pitch, amplitude, level
+    // scaling) and the sound LFO together (with +fx, the sound LFO moves the filter instead)
+    let heavy = forms == "heavy";
+    let pitch = forms == "pitch" || heavy;
     let mut t = format!(
         "fm-sound/1\nalgorithm={routing} feedback=7 portamento={}\n",
         u8::from(pitch)
@@ -71,11 +74,11 @@ pub fn case_text(routing: u32, ops: u32, forms: &str) -> String {
         t += &format!("portamento_time=100 {peg}\n");
     }
     let m = "scaling_low_depth=40 scaling_high_depth=40 scaling_high_curve=2 lfo_pitch_offset=5 lfo_amp_offset=5";
-    if forms == "slfo" {
+    if forms == "slfo" || (heavy && post != "fx") {
         t += "slfo_wave=0 slfo_speed=40 slfo_delay=5 slfo_key_on_reset=1 slfo_dest1=75 slfo_depth1=20 \
               slfo_dest2=78 slfo_depth2=30 slfo_dest3=77 slfo_depth3=16\n";
     }
-    if forms == "mod" {
+    if forms == "mod" || heavy {
         t += "lfo_wave=4 lfo_speed_range=0 lfo_speed=40 lfo_delay=5 lfo_pitch_depth=20 lfo_amp_depth=30\n";
         for o in 1..=8 {
             t += &format!("op{o}.{}\n", m.replace(' ', &format!(" op{o}.")));
@@ -84,7 +87,11 @@ pub fn case_text(routing: u32, ops: u32, forms: &str) -> String {
     if let Some(f) = post.strip_prefix('f') {
         let all = f == "x";
         if all {
-            t += "lfo_wave=0 lfo_speed=40 lfo_filter_depth=30\n";
+            t += if heavy {
+                "lfo_filter_depth=30\n"
+            } else {
+                "lfo_wave=0 lfo_speed=40 lfo_filter_depth=30\n"
+            };
         }
         let (kind, gain) = match f {
             "x" => ("17", 255),
