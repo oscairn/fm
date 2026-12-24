@@ -107,7 +107,7 @@ const FILTER: [Row; 35] = [
     ("hpf_key_follow", -64, 63, 0),
 ];
 
-const PART: [Row; 67] = [
+const PART: [Row; 71] = [
     ("mono_poly", 0, 1, 1),
     ("key_assign", 0, 1, 1),
     ("portamento", 0, 1, 1),
@@ -177,6 +177,12 @@ const PART: [Row; 67] = [
     ("ribbon", 0, 127, 0),
     ("switch1", 0, 1, 0),
     ("switch2", 0, 1, 0),
+    // the part's motion sequence lanes 1-4 as the host computes them (box sources 18-21): as a
+    // knob, 0 a lane that is off
+    ("lane1", 0, 1023, 0),
+    ("lane2", 0, 1023, 0),
+    ("lane3", 0, 1023, 0),
+    ("lane4", 0, 1023, 0),
 ];
 
 /// The controller boxes 1-32 (the model's controller sets), raw: source, destination (the
@@ -471,6 +477,7 @@ pub enum Part {
     Knob = COMMON.len() as isize + FILTER.len() as isize + 56, // eight knobs from here
     Ribbon = COMMON.len() as isize + FILTER.len() as isize + 64,
     Switch = COMMON.len() as isize + FILTER.len() as isize + 65, // two switches from here
+    Lane = COMMON.len() as isize + FILTER.len() as isize + 67,   // four motion sequence lanes from here
 }
 
 /// The filter and its envelope's parameters, by index (ids 100-134, in order).
@@ -554,13 +561,15 @@ mod tests {
 
     #[test]
     fn table_is_sorted_unique_and_sane() {
-        assert_eq!(COUNT, 41 + 35 + 67 + 256 + 28 + 8 * 77);
+        assert_eq!(COUNT, 41 + 35 + 71 + 256 + 28 + 8 * 77);
         assert_eq!(
             (PARAMS[Part::Knob as usize].id, PARAMS[Part::Knob as usize].name),
             (256, "knob1")
         );
         assert_eq!(PARAMS[Part::Ribbon as usize].name, "ribbon");
         assert_eq!(PARAMS[Part::Switch as usize + 1].name, "switch2");
+        let lane4 = &PARAMS[Part::Lane as usize + 3];
+        assert_eq!((lane4.id, lane4.name, lane4.default), (270, "lane4", 0));
         assert_eq!((PARAMS[BOX_BASE].id, PARAMS[BOX_BASE].name), (300, "box1_src"));
         let last = &PARAMS[KEY_BOX_BASE - 1];
         assert_eq!((last.id, last.name), (555, "box32_p2"));

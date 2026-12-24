@@ -17,8 +17,9 @@ pub const KEY_BOXES: usize = 4;
 
 /// The box sources the engine takes, by the reference's numbers: 0 pitch bend, 1 mod wheel, 2
 /// aftertouch, 3 and 4 the foot controllers, 6 the ribbon, 7 breath, 8-15 the assignable knobs,
-/// 16 and 17 the assignable switches (5, the foot switch, is not received).
-pub const SOURCES: usize = 18;
+/// 16 and 17 the assignable switches, 18-21 the motion sequence's lanes (5, the foot switch, is
+/// not received; 22 and up, the envelope followers, are the host's to make and not built).
+pub const SOURCES: usize = 22;
 
 /// A controller's value 0-127 as a box sees it, 0-1024: 8 v up to 64, then 512 + (v - 64) x
 /// 512 / 63 truncated (measured: within 0.1 cent through the fine tune at 17 values).
@@ -32,8 +33,10 @@ pub fn bend(b: i16) -> f32 {
     f32::from(b.clamp(-8192, 8191)) / 16.0 + 512.0
 }
 
-/// The sound's own sources (ribbon, knobs, switches) into `src`: a knob as its raw value, the top
-/// (1023) as 1024; the ribbon as its controller; a switch off 0, on 1024 (measured).
+/// The sound's own sources (ribbon, knobs, switches, motion sequence lanes) into `src`: a knob as
+/// its raw value, the top (1023) as 1024; the ribbon as its controller; a switch off 0, on 1024
+/// (measured); a lane as a knob, as the host sends it, 0 when it sends none (measured on this part
+/// type: a lane that is off rests at 0, where a bipolar box is at its bottom).
 pub fn own(s: &Sound, src: &mut [f32; SOURCES]) {
     let g = |k: usize| s.get(k);
     if let Some(r) = src.get_mut(6) {
@@ -43,8 +46,12 @@ pub fn own(s: &Sound, src: &mut [f32; SOURCES]) {
         let v = g(Part::Knob as usize + k).clamp(0, 1023);
         *x = if v >= 1023 { 1024.0 } else { f32::from(v) };
     }
-    for (k, x) in src.iter_mut().skip(16).enumerate() {
+    for (k, x) in src.iter_mut().skip(16).take(2).enumerate() {
         *x = if g(Part::Switch as usize + k) != 0 { 1024.0 } else { 0.0 };
+    }
+    for (k, x) in src.iter_mut().skip(18).take(4).enumerate() {
+        let v = g(Part::Lane as usize + k).clamp(0, 1023);
+        *x = if v >= 1023 { 1024.0 } else { f32::from(v) };
     }
 }
 
@@ -663,6 +670,42 @@ mod tests {
         );
     }
 
+    /// The motion sequence's lanes (sources 18-21) as the host sends them: as a knob, at rest 0,
+    /// where a unipolar box adds nothing and a bipolar one is at its bottom (measured on this part
+    /// type with the lane off, a box on the sound's pitch at ratio +32: 0.00 cents unipolar, -2048.06
+    /// bipolar where the law gives -2048). An envelope follower (22 and up) is still not played,
+    /// and reported.
+    #[test]
+    fn motion_lanes_are_sources() {
+        let mut src = [0.0; SOURCES];
+        own(&sound("lane1=1023 lane2=300 lane4=1 switch2=1"), &mut src);
+        assert_eq!(src[16..], [0.0, 1024.0, 1024.0, 300.0, 0.0, 1.0]);
+        let s = sound(
+            "box1_src=18 box1_dst=54 box1_ratio=6 box2_src=19 box2_dst=54 box2_ratio=6 box2_pol=1 \
+             box3_src=21 box3_dst=102 box3_ratio=8 box4_src=22 box4_dst=102 box4_ratio=8",
+        );
+        let at = |lanes: [f32; 4]| {
+            let mut src = [0.0; SOURCES];
+            src[18..].copy_from_slice(&lanes);
+            steps(&s, &src)
+        };
+        // at rest: the unipolar boxes nothing, the bipolar one -512 x 6 / 8 = -384 of 8192, 0.75 semitone
+        assert_eq!((at([0.0; 4]).pitch, at([0.0; 4]).cutoff), (-384, 0));
+        // the measured take: bipolar at ratio +32, -2048 cents
+        let m = sound("box1_src=18 box1_dst=54 box1_ratio=32 box1_pol=1");
+        assert_eq!(steps(&m, &[0.0; SOURCES]).pitch, -2048);
+        assert_eq!(at([1024.0, 512.0, 0.0, 0.0]).pitch, 768);
+        assert_eq!(at([0.0, 512.0, 0.0, 512.0]), {
+            let mut t = at([0.0, 512.0, 0.0, 0.0]);
+            t.cutoff = 64;
+            t
+        });
+        for n in 0..3 {
+            assert_eq!(not_played(&s, n), None, "box {n}");
+        }
+        assert!(not_played(&s, 3).unwrap().contains("source"));
+    }
+
     /// A unipolar box adds ratio x span / 64 at full travel (the measured 0.75 level and 8
     /// cutoff steps a ratio unit), up to the span (an output of 8192); a bipolar one swings half
     /// that either way about its centre; each box is truncated toward zero, the sum held within
@@ -911,7 +954,7 @@ mod tests {
     #[test]
     fn curves_and_what_is_not_played() {
         // the measured curve (0, 0, 8): 171 at the wheel's 64
-        let s = sound("box1_dst=102 box1_ratio=8 box1_p1=8 box2_dst=55 box2_ratio=8 box3_dst=102 box3_ratio=8 box3_src=20 box4_dst=102 box4_ratio=8 box4_curve=2 box4_p1=1 box4_p2=1");
+        let s = sound("box1_dst=102 box1_ratio=8 box1_p1=8 box2_dst=55 box2_ratio=8 box3_dst=102 box3_ratio=8 box3_src=22 box4_dst=102 box4_ratio=8 box4_curve=2 box4_p1=1 box4_p2=1");
         let b = boxes(&s).next().unwrap();
         assert_eq!(b.steps(512.0), (171.0f32 * 8.0 / 8.0 * 1024.0 / 8192.0) as i32);
         assert_eq!(curve_at(b.curve, 1024.0), 1024.0);

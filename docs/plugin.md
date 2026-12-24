@@ -48,6 +48,7 @@ sibling engines name theirs so that a host and a converter treat the engines ali
 | 256-263 | `knob1`..`knob8` | 0-1023 (512) | assignable knobs 1-8 (sources 8-15): the raw value, 1023 as 1024 |
 | 264 | `ribbon` | 0-127 (0) | the ribbon (source 6), as its controller |
 | 265, 266 | `switch1`, `switch2` | 0-1 (0) | assignable switches 1 and 2 (sources 16, 17): off 0, on 1024 |
+| 267-270 | `lane1`..`lane4` | 0-1023 (0) | the part's motion sequence lanes 1-4 as the host computes them (sources 18-21): as a knob, 0 a lane that is off |
 
 Being sound parameters they are saved with the sound and, like every parameter, take effect at the
 start of the stretch after their event (a preparation of the sound, below); the boxes themselves
@@ -64,7 +65,7 @@ prepared once at the start of the next stretch it renders (a stretch is at most 
 of up to 128 frames is one), so a block's parameter events cost one preparation per sound changed
 (about 17,200 instructions each), not one per event. They take effect at that stretch's start, not
 at their frame. A value the sound already has prepares nothing, and a box's source (a knob, the
-ribbon, a switch) makes again only what the boxes do (when nothing else of the sound waits), so a
+ribbon, a switch, a motion lane) makes again only what the boxes do (when nothing else of the sound waits), so a
 host that sends its controls' values again each block costs almost nothing.
 
 ## Notes and controllers

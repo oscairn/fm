@@ -211,6 +211,10 @@ row says No. See [models.md](models.md).
 | 264 | ribbon | Controllers | 0 | 127 | 0 | yes | 0 to 127 | none | No | The ribbon as a box source (6), by the controllers' map (below, box_src) |
 | 265 | switch1 | Controllers | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | Assignable switch 1 as a box source (16): off 0, on 1024 |
 | 266 | switch2 | Controllers | 0 | 1 | 0 | yes | 0 off, 1 on | none | No | As switch1, source 17 |
+| 267 | lane1 | Controllers | 0 | 1023 | 0 | yes | 0 to 1023 (1023 plays as 1024) | none | No | Motion sequence lane 1 as a box source (18), as the host computes it: as a knob, 0 a lane that is off |
+| 268 | lane2 | Controllers | 0 | 1023 | 0 | yes | 0 to 1023 (1023 plays as 1024) | none | No | As lane1, source 19 |
+| 269 | lane3 | Controllers | 0 | 1023 | 0 | yes | 0 to 1023 (1023 plays as 1024) | none | No | As lane1, source 20 |
+| 270 | lane4 | Controllers | 0 | 1023 | 0 | yes | 0 to 1023 (1023 plays as 1024) | none | No | As lane1, source 21 |
 | 300 | box1_src | Controllers | 0 | 41 | 1 | yes | 0 to 41: the reference's source number | none | No | The source, the reference's number: 0 pitch bend (its 14-bit value / 16), 1 mod wheel, 2 aftertouch, 3 foot controller 1 (CC 11), 4 foot controller 2 (CC 4), 7 breath, a controller's value v as 8 v up to 64 and 512 + (v - 64) x 512 / 63 above (measured on the reference through a sibling part's fine tune: 17 values within 0.1 cent) |
 | 301 | box1_dst | Controllers | 0 | 413 | 0 | yes | 0 to 413: the reference's destination number (0 off) | none | No | The destination, the reference's number (0: off) |
 | 302 | box1_ratio | Controllers | -128 | 127 | 0 | yes | -128 to 127 (+127 plays as +128) | none | No | A box's output (curve(c) + o - 1024) x ratio / 8 within +-8192 (o 1024 unipolar, 512 bipolar; +127 as +128), its destination moved by trunc(output x span / 8192), the boxes on one destination summed within +-span (measured on the reference through a sibling part; the limit at 8192 not measured on this part type) |
