@@ -4216,8 +4216,15 @@ fn pitch<const L: usize, V: F4<L>>(
     let mut d = [[0u32; L]; OPS];
     for ((d, to), from) in d.iter_mut().zip(to.iter()).zip(lane.inc.iter()) {
         for ((d, &to), &from) in d.iter_mut().zip(to.iter()).zip(from.iter()) {
-            // (both below 2^31)
-            *d = (to as i32).wrapping_sub(from as i32).checked_div(n as i32).unwrap_or(0) as u32;
+            // (both below 2^31; a whole step divides by the constant, a shift rather than a
+            // division the in-order core waits on)
+            let q = (to as i32).wrapping_sub(from as i32);
+            let q = if n == STEP {
+                q / STEP as i32
+            } else {
+                q.checked_div(n as i32).unwrap_or(0)
+            };
+            *d = q as u32;
         }
     }
     Some((d, to))
