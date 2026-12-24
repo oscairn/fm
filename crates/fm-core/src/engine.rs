@@ -1923,7 +1923,7 @@ impl Engine {
         if d.sound.set(id, value).is_err() {
             return false;
         }
-        let source = i.is_some_and(|i| (Part::Knob as usize..=Part::Switch as usize + 1).contains(&i));
+        let source = i.is_some_and(|i| (Part::Knob as usize..=Part::Lane as usize + 3).contains(&i));
         if was == Some(value) {
             return true;
         }
@@ -5862,6 +5862,12 @@ mod tests {
             &play(&boxed("box1_src=8 knob1=1023"), &[], &[]),
             &reference(84, 300)
         ));
+        // a motion sequence lane as the host sends it: at rest nothing, at its top the full box
+        assert!(near(&play(&boxed("box1_src=18"), &[], &[]), &reference(60, 300)));
+        assert!(near(
+            &play(&boxed("box1_src=18 lane1=1023"), &[], &[]),
+            &reference(84, 300)
+        ));
         let bend = Event {
             frame: 0,
             sound: 0,
@@ -7934,6 +7940,7 @@ mod tests {
             e.render::<Native>(&mut [[0.0; BLOCK]; 2], &mut |_| {});
         }
         assert!(a.stage(0, 258, 900) && a.staged() == 0, "a knob: no preparing");
+        assert!(a.stage(0, 269, 900) && a.staged() == 0, "a motion lane: no preparing");
         assert!(b.stage(0, 258, 900));
         b.apply(0);
         assert!(c.stage(0, 1042, c.sounds[0].sound.get(index_of(1042).unwrap())) && c.staged() == 0);

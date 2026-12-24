@@ -88,7 +88,7 @@ pub fn status(p: &Param) -> &'static str {
         // `slfo_destination`), boxes and ratios
         PLAYED
     } else if (op && starts(&["ctrl_set", "key_ctrl_set"]))
-        || (!op && starts(&["box", "key_box", "knob", "ribbon", "switch"]))
+        || (!op && starts(&["box", "key_box", "knob", "ribbon", "switch", "lane"]))
     {
         // M7: the controller boxes, key controller boxes, their sources and the operators'
         // switches for them (a box the engine does not play: `crate::boxes::not_played` /
