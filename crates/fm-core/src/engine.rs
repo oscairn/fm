@@ -4496,16 +4496,43 @@ fn single<const L: usize, V: F4<L>, const FORMS: bool, const RAMP: bool>(
         y1.store4(f1);
         y2.store4(f2);
     } else {
-        for (out, m) in cur.iter_mut().zip(input.iter()) {
-            *out = (read::<L, V>(SINE, ph_v.add(offset(V::load(*m)))) * g).store();
-            g = g + d;
-            ph_v = ph_v.add(inc);
-            if RAMP {
-                inc = inc.add(di);
+        // a few frames at a time: their reads are independent, so the in-order core overlaps
+        // one's latency with the others' (the same operations a frame, the same bits)
+        let (outs, ins) = (cur.as_chunks_mut::<TOGETHER>().0, input.as_chunks::<TOGETHER>().0);
+        for (o, m) in outs.iter_mut().zip(ins) {
+            let (p, gs) = frames::<L, V, RAMP>(&mut ph_v, &mut inc, di, &mut g, d);
+            for (((o, m), p), gs) in o.iter_mut().zip(m).zip(p).zip(gs) {
+                *o = (read::<L, V>(SINE, p.add(offset(V::load(*m)))) * gs).store();
             }
         }
     }
     ph_v.store4(ph);
+}
+
+/// Frames an operator without feedback runs together.
+const TOGETHER: usize = 4;
+const _: () = assert!(STEP.is_multiple_of(TOGETHER));
+
+/// The phases and gains of the next [`TOGETHER`] frames from `ph` and `g` (with `RAMP`, the
+/// increment moving by `di` a frame), each moved past them.
+#[inline(always)]
+fn frames<const L: usize, V: F4<L>, const RAMP: bool>(
+    ph: &mut V::U,
+    inc: &mut V::U,
+    di: V::U,
+    g: &mut V,
+    d: V,
+) -> ([V::U; TOGETHER], [V; TOGETHER]) {
+    let (mut p, mut gs) = ([*ph; TOGETHER], [*g; TOGETHER]);
+    for (p, gs) in p.iter_mut().zip(gs.iter_mut()) {
+        (*p, *gs) = (*ph, *g);
+        *ph = ph.add(*inc);
+        *g = *g + d;
+        if RAMP {
+            *inc = inc.add(di);
+        }
+    }
+    (p, gs)
 }
 
 /// A non-sine operator's step, kept out of line so the sine kernels compile as they do alone.
@@ -4599,12 +4626,12 @@ fn run<const L: usize, V: F4<L>, const RAMP: bool>(
         y1.store4(f1);
         y2.store4(f2);
     } else {
-        for (out, m) in cur.iter_mut().zip(input.iter()) {
-            *out = (r(ph_v, offset(V::load(*m))) * g).store();
-            g = g + d;
-            ph_v = ph_v.add(inc);
-            if RAMP {
-                inc = inc.add(di);
+        // a few frames at a time, as `single`
+        let (outs, ins) = (cur.as_chunks_mut::<TOGETHER>().0, input.as_chunks::<TOGETHER>().0);
+        for (o, m) in outs.iter_mut().zip(ins) {
+            let (p, gs) = frames::<L, V, RAMP>(&mut ph_v, &mut inc, di, &mut g, d);
+            for (((o, m), p), gs) in o.iter_mut().zip(m).zip(p).zip(gs) {
+                *o = (r(p, offset(V::load(*m))) * gs).store();
             }
         }
     }
