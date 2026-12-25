@@ -56,19 +56,19 @@ pub fn own(s: &Sound, src: &mut [f32; SOURCES]) {
 }
 
 /// A box's curve: linear (`Some(None)`, bank 0, type 0, parameter 5: measured), a measured one (its
-/// place in `crate::curves_data::CURVES`), or `None` for one not measured. Parameter 2 counts for
-/// type 2 only.
+/// place in `crate::curves_data::CURVES`), or `None` for one not measured. Parameter 2 shapes the
+/// curve of every type but 0, 10, 16 and 17, which read the same whatever it is (measured).
 fn curve(bank: i16, kind: i16, p1: i16, p2: i16) -> Option<Option<usize>> {
-    if (bank, kind, p1) == (0, 0, 5) {
-        return Some(None);
-    }
-    let p2 = if kind == 2 { p2 } else { 0 };
     if bank != 0 {
         return None;
     }
+    if (kind, p1) == (0, 5) {
+        return Some(None);
+    }
+    let p2 = if matches!(kind, 0 | 10 | 16 | 17) { 0 } else { p2 };
     crate::curves_data::CURVES
-        .iter()
-        .position(|c| (c.0, c.1, c.2) == (kind, p1, p2))
+        .binary_search_by_key(&(kind, p1, p2), |c| (c.0, c.1, c.2))
+        .ok()
         .map(Some)
 }
 
@@ -954,7 +954,7 @@ mod tests {
     #[test]
     fn curves_and_what_is_not_played() {
         // the measured curve (0, 0, 8): 171 at the wheel's 64
-        let s = sound("box1_dst=102 box1_ratio=8 box1_p1=8 box2_dst=55 box2_ratio=8 box3_dst=102 box3_ratio=8 box3_src=22 box4_dst=102 box4_ratio=8 box4_curve=2 box4_p1=1 box4_p2=1");
+        let s = sound("box1_dst=102 box1_ratio=8 box1_p1=8 box2_dst=55 box2_ratio=8 box3_dst=102 box3_ratio=8 box3_src=22 box4_dst=102 box4_ratio=8 box4_curve=2 box4_p1=3 box4_p2=4");
         let b = boxes(&s).next().unwrap();
         assert_eq!(b.steps(512.0), (171.0f32 * 8.0 / 8.0 * 1024.0 / 8192.0) as i32);
         assert_eq!(curve_at(b.curve, 1024.0), 1024.0);
@@ -963,7 +963,7 @@ mod tests {
         assert!(not_played(&s, 2).unwrap().contains("source"));
         assert!(
             not_played(&s, 3).unwrap().contains("curve"),
-            "type 2 (1, 1) is not measured"
+            "type 2 (3, 4) is not measured"
         );
         assert_eq!(not_played(&s, 4), None);
     }
@@ -987,7 +987,7 @@ mod tests {
         let k = sound("key_box1_dst=20 key_box1_ratio=127 key_box1_curve=18 key_box1_p1=6");
         assert_eq!(key_not_played(&k, 0), None);
         assert!(key_not_played(
-            &sound("key_box1_dst=20 key_box1_ratio=127 key_box1_curve=18 key_box1_p1=5"),
+            &sound("key_box1_dst=20 key_box1_ratio=127 key_box1_curve=18 key_box1_p1=9"),
             0
         )
         .is_some());
@@ -1031,22 +1031,16 @@ mod tests {
         assert_eq!([0, 32, 64, 96].map(|v| at(0, 8, 0, v)), [0.0, 64.0, 171.0, 390.0]);
         assert_eq!([8, 64, 120].map(|v| at(0, 1, 0, v)), [433.0, 939.0, 1019.0]);
         assert_eq!([56, 64, 72, 127].map(|v| at(2, 6, 1, v)), [0.0, 128.0, 384.0, 1024.0]);
-        assert_eq!([8, 32, 127].map(|v| at(3, 1, 0, v)), [-367.0, -1024.0, -1024.0]);
+        assert_eq!([8, 32, 127].map(|v| at(3, 1, 0, v)), [657.0, 1.0, 0.0]);
         assert_eq!([0, 64, 120].map(|v| at(10, 0, 0, v)), [0.0, 1024.0, 103.0]);
         assert_eq!([16, 31, 32].map(|v| at(18, 4, 0, v)), [341.0, 341.0, 541.0]);
-        assert_eq!(at(17, 0, 0, 100), 0.0);
+        assert_eq!(at(17, 0, 0, 100), 1024.0);
         // measured later: a jagged one (repeating exactly), a window, a triangle, a falling one
-        // whose top is 0 (the wheel held there), one flattening at about half, a two-point ramp
-        assert_eq!(
-            [8, 16, 24, 64].map(|v| at(16, 9, 0, v)),
-            [-244.0, -920.0, -220.0, -318.0]
-        );
+        // to 0 (the wheel held there), one flattening at about half, a two-point ramp
+        assert_eq!([8, 16, 24, 64].map(|v| at(16, 9, 0, v)), [780.0, 104.0, 804.0, 707.0]);
         assert_eq!([10, 11, 21, 22].map(|v| at(11, 1, 0, v)), [0.0, 1024.0, 1024.0, 0.0]);
-        assert_eq!(
-            [32, 63, 64, 96].map(|v| at(14, 0, 0, v)),
-            [-261.0, -1024.0, -1024.0, -261.0]
-        );
-        assert_eq!([64, 126, 127].map(|v| at(4, 0, 0, v)), [-424.0, -1017.0, 0.0]);
+        assert_eq!([32, 63, 64, 96].map(|v| at(14, 0, 0, v)), [763.0, 0.0, 0.0, 763.0]);
+        assert_eq!([64, 126, 127].map(|v| at(4, 0, 0, v)), [601.0, 8.0, 0.0]);
         assert_eq!([1, 64, 127].map(|v| at(15, 0, 0, v)), [242.0, 548.0, 552.0]);
         assert_eq!([0, 32, 48, 64].map(|v| at(2, 3, 1, v)), [0.0, 304.0, 812.0, 1024.0]);
         // halfway between the wheel's 64 and 65 (c 512 and 520)
@@ -1098,8 +1092,235 @@ mod tests {
             .zip([512.0, 1024.0, 512.0, 0.0, 512.0])
             .all(|(got, want)| (got - want).abs() <= 3.0));
         // not measured: any member of type 2 not probed, other banks
-        assert_eq!(curve(0, 2, 1, 1), None);
+        assert_eq!(curve(0, 2, 3, 4), None);
         assert_eq!(curve(1, 0, 8, 0), None);
+    }
+
+    /// The curves that start at the top (type 4 with 2 at 617), measured on this part type at ratio
+    /// +32 against a take without a box: they go down to 0, not below it, some up again, and type 17
+    /// stays at the top. At the wheel's 0, 32, 64, 96 and 127.
+    #[test]
+    fn falling_curves_measured() {
+        #[rustfmt::skip]
+        let rows: [(i16, i16, i16, [i16; 5]); 19] = [
+            (3, 1, 0, [1024, 1, 0, 0, 0]),
+            (3, 2, 0, [1024, 43, 0, 0, 0]),
+            (3, 4, 0, [1024, 377, 19, 0, 0]),
+            (3, 5, 0, [1024, 540, 79, 3, 0]),
+            (3, 6, 0, [1024, 549, 37, 1, 0]),
+            (3, 7, 0, [1024, 567, 11, 0, 0]),
+            (4, 0, 0, [1024, 918, 601, 296, 0]),
+            (4, 2, 0, [617, 918, 601, 296, 0]),
+            (10, 12, 0, [1024, 483, 0, 549, 1022]),
+            (14, 0, 0, [1024, 763, 0, 763, 1024]),
+            (16, 2, 0, [1024, 682, 707, 0, 0]),
+            (16, 3, 0, [1024, 682, 707, 0, 0]),
+            (16, 4, 0, [1024, 682, 707, 0, 0]),
+            (16, 6, 0, [1024, 682, 707, 0, 0]),
+            (16, 7, 0, [1024, 682, 707, 0, 0]),
+            (16, 8, 0, [1024, 682, 707, 0, 0]),
+            (16, 9, 0, [1024, 682, 707, 1024, 926]),
+            (16, 10, 0, [1024, 682, 8, 1024, 926]),
+            (17, 0, 0, [1024, 1024, 1024, 1024, 1024]),
+        ];
+        for (kind, p1, p2, want) in rows {
+            assert_eq!(points(kind, p1, p2), want.map(f32::from), "({kind}, {p1}, {p2})");
+        }
+        // through a box: the pitch at rest a unipolar box of +32's whole 4096 cents up, at the wheel's
+        // top where it was; the operator's level with a lowering box down at rest
+        let st = |v| one(54, 32, v, "box1_curve=3 box1_p1=1").pitch;
+        assert_eq!([0, 127].map(st), [4096, 0]);
+        let st = |v| one(106, -16, v, "box1_curve=3 box1_p1=1").level[0];
+        assert_eq!([0, 127].map(st), [-24, 0]);
+    }
+
+    /// Every curve measured with parameter 2 above 0 but type 2's older ones, on this part type at
+    /// ratio +32, at the wheel's 0, 32, 64, 96 and 127.
+    #[test]
+    fn parameter_2_curves_measured() {
+        #[rustfmt::skip]
+        let rows: [(i16, i16, i16, [i16; 5]); 126] = [
+            (1, 0, 1, [0, 61, 813, 982, 1024]),
+            (1, 0, 2, [0, 49, 517, 977, 1024]),
+            (1, 0, 3, [0, 43, 213, 965, 1024]),
+            (1, 0, 4, [0, 40, 150, 925, 1024]),
+            (1, 2, 1, [0, 125, 676, 929, 1024]),
+            (1, 2, 2, [0, 107, 514, 920, 1024]),
+            (1, 2, 3, [0, 97, 350, 903, 1024]),
+            (1, 2, 4, [0, 92, 285, 858, 1024]),
+            (1, 3, 2, [0, 151, 513, 877, 1024]),
+            (1, 3, 4, [0, 135, 366, 824, 1024]),
+            (1, 4, 1, [0, 212, 556, 834, 1024]),
+            (1, 4, 2, [0, 201, 513, 828, 1024]),
+            (1, 4, 4, [0, 189, 443, 796, 1024]),
+            (1, 6, 1, [0, 296, 480, 706, 1024]),
+            (1, 6, 2, [0, 311, 512, 717, 1024]),
+            (1, 7, 2, [0, 362, 512, 667, 1024]),
+            (1, 7, 4, [0, 410, 615, 743, 1024]),
+            (1, 8, 2, [0, 405, 512, 622, 1024]),
+            (1, 8, 4, [0, 487, 649, 734, 1024]),
+            (1, 9, 3, [0, 497, 594, 654, 1024]),
+            (1, 10, 1, [0, 385, 422, 491, 1024]),
+            (1, 10, 2, [0, 463, 512, 562, 1024]),
+            (2, 0, 1, [0, 1024, 1024, 1024, 1024]),
+            (2, 1, 1, [0, 1024, 1024, 1024, 1024]),
+            (2, 1, 3, [0, 528, 1024, 1024, 1024]),
+            (2, 1, 4, [0, 416, 845, 1024, 1024]),
+            (2, 2, 4, [0, 360, 723, 1024, 1024]),
+            (2, 3, 2, [0, 408, 918, 1024, 1024]),
+            (2, 3, 3, [0, 376, 755, 1024, 1024]),
+            (2, 4, 2, [0, 208, 715, 1024, 1024]),
+            (2, 5, 3, [0, 176, 512, 853, 1024]),
+            (2, 7, 1, [0, 0, 0, 747, 1024]),
+            (2, 7, 4, [0, 72, 392, 715, 1024]),
+            (3, 1, 1, [1, 1024, 1, 0, 0]),
+            (3, 1, 2, [0, 1, 1024, 1, 0]),
+            (3, 1, 4, [0, 0, 0, 1, 1024]),
+            (3, 2, 1, [43, 1024, 43, 0, 0]),
+            (3, 2, 2, [0, 43, 1024, 39, 0]),
+            (3, 2, 3, [0, 0, 43, 1023, 45]),
+            (3, 2, 4, [0, 0, 0, 49, 1024]),
+            (3, 3, 1, [173, 1024, 173, 1, 0]),
+            (3, 3, 2, [0, 172, 1024, 163, 0]),
+            (3, 4, 2, [0, 365, 1024, 353, 0]),
+            (3, 4, 4, [0, 0, 19, 392, 1024]),
+            (3, 5, 2, [0, 499, 1024, 488, 1]),
+            (3, 5, 3, [0, 76, 538, 1024, 541]),
+            (3, 5, 4, [0, 3, 80, 553, 1024]),
+            (3, 6, 2, [0, 531, 1024, 515, 0]),
+            (3, 6, 4, [0, 1, 38, 569, 1024]),
+            (3, 7, 2, [0, 562, 1024, 537, 0]),
+            (3, 7, 3, [0, 11, 566, 1024, 573]),
+            (3, 7, 4, [0, 0, 12, 597, 1024]),
+            (3, 8, 4, [0, 0, 3, 629, 1024]),
+            (4, 0, 1, [1024, 1024, 755, 368, 0]),
+            (4, 0, 2, [1024, 1024, 1024, 496, 0]),
+            (4, 1, 2, [820, 926, 1024, 496, 0]),
+            (4, 1, 4, [820, 885, 942, 1007, 0]),
+            (4, 2, 2, [617, 820, 1024, 496, 0]),
+            (4, 2, 3, [617, 772, 926, 755, 0]),
+            (4, 3, 1, [408, 877, 755, 368, 0]),
+            (4, 3, 3, [408, 642, 869, 755, 0]),
+            (4, 5, 2, [0, 512, 1024, 496, 0]),
+            (4, 5, 4, [0, 304, 617, 926, 0]),
+            (4, 6, 2, [0, 512, 1024, 609, 208]),
+            (4, 6, 4, [0, 304, 617, 926, 208]),
+            (4, 7, 4, [0, 304, 617, 926, 408]),
+            (4, 8, 1, [0, 780, 918, 763, 617]),
+            (4, 8, 3, [0, 384, 772, 918, 617]),
+            (4, 8, 4, [0, 304, 617, 926, 617]),
+            (4, 9, 1, [0, 780, 975, 893, 820]),
+            (4, 9, 2, [0, 512, 1024, 918, 820]),
+            (4, 9, 3, [0, 384, 772, 967, 820]),
+            (4, 10, 4, [0, 304, 617, 926, 1024]),
+            (5, 0, 3, [512, 515, 518, 572, 512]),
+            (5, 0, 4, [512, 1024, 504, 5, 512]),
+            (5, 2, 2, [512, 187, 872, 572, 369]),
+            (5, 8, 2, [512, 1020, 288, 1009, 518]),
+            (5, 9, 2, [512, 761, 653, 455, 46]),
+            (5, 10, 4, [512, 916, 739, 848, 612]),
+            (6, 1, 4, [512, 690, 464, 16, 504]),
+            (7, 2, 4, [0, 593, 280, 942, 536]),
+            (7, 3, 4, [0, 601, 224, 967, 400]),
+            (8, 0, 1, [0, 188, 541, 875, 1024]),
+            (9, 0, 4, [1024, 758, 499, 242, 0]),
+            (9, 1, 1, [0, 387, 761, 683, 144]),
+            (11, 0, 4, [1024, 1024, 0, 0, 0]),
+            (11, 3, 1, [0, 1024, 0, 0, 0]),
+            (11, 4, 4, [0, 0, 1024, 0, 0]),
+            (11, 8, 4, [0, 0, 0, 1024, 1024]),
+            (11, 8, 5, [0, 0, 0, 1024, 1024]),
+            (11, 11, 5, [0, 0, 0, 0, 1024]),
+            (12, 1, 4, [0, 1024, 1024, 650, 0]),
+            (13, 0, 4, [0, 280, 544, 796, 1024]),
+            (13, 1, 2, [0, 232, 536, 845, 1024]),
+            (13, 1, 3, [0, 280, 544, 804, 1024]),
+            (13, 4, 2, [0, 136, 528, 934, 1024]),
+            (13, 4, 4, [0, 416, 520, 642, 1015]),
+            (13, 5, 1, [0, 272, 552, 780, 1024]),
+            (14, 0, 3, [1024, 763, 0, 440, 400]),
+            (14, 0, 4, [1024, 763, 0, 336, 192]),
+            (14, 1, 4, [1024, 432, 328, 40, 24]),
+            (14, 4, 2, [1024, 609, 56, 96, 0]),
+            (15, 0, 1, [0, 509, 543, 550, 552]),
+            (15, 0, 2, [0, 395, 508, 540, 549]),
+            (15, 0, 3, [0, 273, 458, 531, 549]),
+            (15, 0, 4, [0, 144, 395, 521, 549]),
+            (15, 1, 2, [0, 511, 549, 552, 552]),
+            (15, 1, 3, [0, 416, 538, 552, 552]),
+            (15, 1, 4, [0, 248, 512, 551, 552]),
+            (15, 3, 4, [0, 649, 568, 552, 552]),
+            (15, 4, 1, [0, 632, 534, 537, 556]),
+            (15, 5, 1, [0, 740, 471, 490, 596]),
+            (15, 5, 4, [0, 928, 841, 686, 596]),
+            (18, 0, 2, [0, 922, 992, 992, 992]),
+            (18, 4, 1, [0, 451, 741, 922, 1024]),
+            (18, 4, 2, [0, 451, 741, 922, 992]),
+            (18, 7, 1, [0, 0, 341, 617, 1024]),
+            (18, 7, 2, [0, 0, 200, 617, 992]),
+            (18, 8, 1, [0, 0, 200, 451, 1024]),
+            (19, 0, 1, [0, 256, 512, 784, 1024]),
+            (19, 0, 2, [0, 256, 512, 776, 1024]),
+            (19, 0, 3, [0, 256, 512, 773, 1024]),
+            (19, 1, 1, [0, 256, 512, 768, 1024]),
+            (19, 1, 3, [0, 256, 512, 768, 1024]),
+            (19, 2, 1, [0, 258, 512, 786, 1024]),
+            (19, 2, 4, [0, 256, 512, 772, 1024]),
+        ];
+        for (kind, p1, p2, want) in rows {
+            assert_eq!(points(kind, p1, p2), want.map(f32::from), "({kind}, {p1}, {p2})");
+        }
+        // types 0, 10, 16 and 17 read the same whatever parameter 2 is (measured at 1 to 4), and the
+        // linear curve stays linear
+        for (kind, p1) in [
+            (0, 0),
+            (0, 2),
+            (0, 8),
+            (0, 10),
+            (10, 0),
+            (10, 12),
+            (16, 3),
+            (16, 6),
+            (16, 9),
+            (16, 10),
+            (17, 0),
+        ] {
+            for p2 in 1..=4 {
+                assert_eq!(curve(0, kind, p1, p2), curve(0, kind, p1, 0), "({kind}, {p1}, {p2})");
+            }
+        }
+        assert_eq!(curve(0, 0, 5, 4), Some(None));
+        // a member of another type with a parameter 2 not measured is reported, not played as 0's
+        assert_eq!(curve(0, 5, 0, 1), None);
+        assert!(not_played(&sound("box1_dst=54 box1_ratio=8 box1_curve=5 box1_p1=0 box1_p2=1"), 0).is_some());
+        // a key box reads the same table
+        let k = |p2| {
+            let s = sound(&format!(
+                "key_box1_dst=1 key_box1_ratio=32 key_box1_curve=3 key_box1_p1=6 key_box1_p2={p2}"
+            ));
+            key_steps(&s, 64, &Steps::default()).1.pitch
+        };
+        assert_eq!([0, 2, 4].map(k), [148, 4096, 152]);
+    }
+
+    /// The table: in order without a repeat (it is searched by halves), every value within 0-1024
+    /// (`reach` counts on it), and each row the one its own type and parameters find.
+    #[test]
+    fn curve_table_is_sound() {
+        let t = crate::curves_data::CURVES;
+        assert!(t
+            .windows(2)
+            .all(|w| (w[0].0, w[0].1, w[0].2) < (w[1].0, w[1].1, w[1].2)));
+        for (i, (kind, p1, p2, y)) in t.iter().enumerate() {
+            assert!(y.iter().all(|v| (0..=1024).contains(v)), "({kind}, {p1}, {p2})");
+            assert_eq!(curve(0, *kind, *p1, *p2), Some(Some(i)), "({kind}, {p1}, {p2})");
+        }
+    }
+
+    /// A measured curve's values at the wheel's 0, 32, 64, 96 and 127.
+    fn points(kind: i16, p1: i16, p2: i16) -> [f32; 5] {
+        let c = curve(0, kind, p1, p2).expect("measured");
+        [0, 32, 64, 96, 127].map(|v| curve_at(c, controller(v)))
     }
 
     /// Key controller boxes 1-4 (per-key polyphonic aftertouch), measured 2026-12-17 on the
