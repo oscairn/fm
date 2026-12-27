@@ -11,7 +11,7 @@ use fm_core::sound::Sound;
 use oscairn_clap_sys::clap_sys::{
     audio_buffer::clap_audio_buffer,
     events::*,
-    ext::{audio_ports::*, audio_ports_activation::*, note_ports::*, params::*, state::*},
+    ext::{audio_ports::*, audio_ports_activation::*, event_registry::*, note_ports::*, params::*, state::*},
     factory::plugin_factory::*,
     host::clap_host,
     plugin::clap_plugin,
@@ -144,11 +144,27 @@ unsafe extern "C" fn in_get(l: *const clap_input_events, i: u32) -> *const clap_
     unsafe { list(l) }.get(i as usize).map_or(core::ptr::null(), Ev::header)
 }
 
+const PARAM_TARGET_SPACE: u16 = 1000;
+
+#[derive(Clone, Copy, Debug)]
+struct ParamTargetEvent {
+    time: u32,
+    lane: u32,
+    mode: u32,
+    note_id: i32,
+    port_index: i16,
+    channel: i16,
+    key: i16,
+    value: f64,
+}
+
 #[derive(Default)]
 struct Log {
     /// NOTE_ENDs: time, note id, channel, key.
     ends: Vec<(u32, i32, i16, i16)>,
     params: Vec<(u32, f64)>,
+    /// `oscairn.param-target` events.
+    param_targets: Vec<ParamTargetEvent>,
 }
 
 unsafe extern "C" fn out_push(l: *const clap_output_events, h: *const clap_event_header) -> bool {
@@ -162,12 +178,24 @@ unsafe extern "C" fn out_push(l: *const clap_output_events, h: *const clap_event
 unsafe fn log_event(l: *const clap_output_events, h: *const clap_event_header) -> bool {
     let log = unsafe { &mut *(*l).ctx.cast::<Log>() };
     let h = unsafe { &*h };
-    if h.type_ == CLAP_EVENT_NOTE_END {
+    if h.space_id == CLAP_CORE_EVENT_SPACE_ID && h.type_ == CLAP_EVENT_NOTE_END {
         let n = unsafe { &*(h as *const clap_event_header).cast::<clap_event_note>() };
         log.ends.push((h.time, n.note_id, n.channel, n.key));
-    } else if h.type_ == CLAP_EVENT_PARAM_VALUE {
+    } else if h.space_id == CLAP_CORE_EVENT_SPACE_ID && h.type_ == CLAP_EVENT_PARAM_VALUE {
         let p = unsafe { &*(h as *const clap_event_header).cast::<clap_event_param_value>() };
         log.params.push((p.param_id, p.value));
+    } else if h.space_id == PARAM_TARGET_SPACE && h.type_ == OSCAIRN_EVENT_PARAM_TARGET as u16 {
+        let t = unsafe { &*(h as *const clap_event_header).cast::<oscairn_event_param_target>() };
+        log.param_targets.push(ParamTargetEvent {
+            time: h.time,
+            lane: t.lane,
+            mode: t.mode,
+            note_id: t.note_id,
+            port_index: t.port_index,
+            channel: t.channel,
+            key: t.key,
+            value: t.value,
+        });
     }
     true
 }
@@ -193,6 +221,27 @@ unsafe extern "C" fn read(s: *const clap_istream, b: *mut c_void, n: u64) -> i64
 unsafe extern "C" fn host_ext(_: *const clap_host, _: *const c_char) -> *const c_void {
     core::ptr::null()
 }
+unsafe extern "C" fn event_registry_query(_: *const clap_host, name: *const c_char, space_id: *mut u16) -> bool {
+    if name.is_null() || space_id.is_null() {
+        return false;
+    }
+    if unsafe { CStr::from_ptr(name) } == ids::OSCAIRN_EVENT_SPACE_PARAM_TARGET {
+        unsafe { *space_id = PARAM_TARGET_SPACE };
+        true
+    } else {
+        false
+    }
+}
+static EVENT_REGISTRY: clap_host_event_registry = clap_host_event_registry {
+    query: Some(event_registry_query),
+};
+unsafe extern "C" fn host_ext_param_target(_: *const clap_host, id: *const c_char) -> *const c_void {
+    if !id.is_null() && unsafe { CStr::from_ptr(id) } == CLAP_EXT_EVENT_REGISTRY {
+        (&EVENT_REGISTRY as *const clap_host_event_registry).cast()
+    } else {
+        core::ptr::null()
+    }
+}
 unsafe extern "C" fn host_request(h: *const clap_host) {
     unsafe { &*(*h).host_data.cast::<AtomicU32>() }.fetch_add(1, Relaxed);
 }
@@ -214,6 +263,14 @@ struct Inst {
 
 impl Inst {
     fn new() -> Inst {
+        Self::with_ext(host_ext)
+    }
+
+    fn new_with_param_target() -> Inst {
+        Self::with_ext(host_ext_param_target)
+    }
+
+    fn with_ext(get_extension: unsafe extern "C" fn(*const clap_host, *const c_char) -> *const c_void) -> Inst {
         let wakes = Box::new(AtomicU32::new(0));
         let host = Box::new(clap_host {
             clap_version: CLAP_VERSION,
@@ -222,7 +279,7 @@ impl Inst {
             vendor: c"".as_ptr(),
             url: c"".as_ptr(),
             version: c"1".as_ptr(),
-            get_extension: Some(host_ext),
+            get_extension: Some(get_extension),
             request_restart: Some(host_nothing),
             request_process: Some(host_request),
             request_callback: Some(host_nothing),
@@ -1235,5 +1292,173 @@ fn non_finite_note_on_velocity_renders_finite_audio() {
     assert!(
         out.iter().all(|x| x.is_finite()),
         "non-finite sample from NaN/Inf velocity"
+    );
+}
+
+#[test]
+fn param_target_lanes_lists_sound_lfo() {
+    let a = Inst::new_with_param_target();
+    let lanes: &oscairn_plugin_param_target_lanes = a.ext(ids::OSCAIRN_EXT_PARAM_TARGET_LANES);
+    assert_eq!(unsafe { lanes.count.unwrap()(a.p) }, 1);
+    let mut info = oscairn_param_target_lane_info {
+        lane: u32::MAX,
+        name: [0; 256],
+    };
+    assert!(unsafe { lanes.get.unwrap()(a.p, 0, &mut info) });
+    assert_eq!(info.lane, 0);
+    let name = unsafe { CStr::from_ptr(info.name.as_ptr()) }.to_str().unwrap();
+    assert_eq!(name, "Sound LFO");
+    assert!(!unsafe { lanes.get.unwrap()(a.p, 1, &mut info) });
+    assert!(!unsafe { lanes.get.unwrap()(a.p, 0, core::ptr::null_mut()) });
+}
+
+#[test]
+fn sound_lfo_control_output_silent_without_event_registry() {
+    let mut a = Inst::new();
+    let p = fm_core::params::PARAMS
+        .iter()
+        .find(|p| p.name == "slfo_speed")
+        .unwrap()
+        .id;
+    assert_eq!(
+        a.block(BLOCK, vec![param(0, u32::from(p), 0, 55.0), on(0, 0, 60, 1)]),
+        CLAP_PROCESS_CONTINUE
+    );
+    for _ in 0..8 {
+        a.block(BLOCK, vec![]);
+    }
+    assert!(
+        a.log.param_targets.is_empty(),
+        "must not emit oscairn.param-target without CLAP_EXT_EVENT_REGISTRY"
+    );
+}
+
+#[test]
+fn sound_lfo_control_output_tracks_wave_speed_range_and_idle() {
+    let id_of = |name: &str| u32::from(fm_core::params::PARAMS.iter().find(|p| p.name == name).expect(name).id);
+    let slfo_wave = id_of("slfo_wave");
+    let slfo_speed = id_of("slfo_speed");
+    let slfo_reset = id_of("slfo_key_on_reset");
+    let slfo_dest1 = id_of("slfo_dest1");
+    let slfo_depth1 = id_of("slfo_depth1");
+    let op1_rel = u32::from(
+        fm_core::params::PARAMS
+            .iter()
+            .find(|p| p.op == Some(0) && p.name == "eg_time_release")
+            .expect("op1 eg_time_release")
+            .id,
+    );
+
+    // 1. Idle before any note: sleeps and emits nothing.
+    let mut a = Inst::new_with_param_target();
+    assert_eq!(a.block(BLOCK, vec![]), CLAP_PROCESS_SLEEP);
+    assert!(a.log.param_targets.is_empty());
+
+    // 2. Bipolar triangle wave (wave=0) with an effect-only destination (dest=12, not 70..=78)
+    //    and fast release so we can also verify idle transition.
+    let setup = vec![
+        param(0, slfo_wave, 0, 0.0),
+        param(0, slfo_speed, 0, 58.0),
+        param(0, slfo_reset, 0, 1.0),
+        param(0, slfo_dest1, 0, 12.0),
+        param(0, slfo_depth1, 0, 64.0),
+        param(0, op1_rel, 0, 99.0),
+        on(0, 0, 60, 1),
+    ];
+    assert_eq!(a.block(BLOCK, setup), CLAP_PROCESS_CONTINUE);
+    // ~0.5 s at 48 kHz = 375 blocks of 64 frames (at ~8.4 Hz -> ~4 cycles)
+    for _ in 0..375 {
+        assert_eq!(a.block(BLOCK, vec![]), CLAP_PROCESS_CONTINUE);
+    }
+    assert!(!a.log.param_targets.is_empty());
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    let mut slow_crossings = 0usize;
+    let mut prev = 0.0f64;
+    for &e in &a.log.param_targets {
+        assert!(e.time < BLOCK as u32);
+        assert_eq!(e.lane, 0);
+        #[allow(clippy::unnecessary_cast)]
+        let modulate = oscairn_param_target_mode::OSCAIRN_PARAM_TARGET_MODULATE as u32;
+        assert_eq!(e.mode, modulate);
+        assert_eq!((e.note_id, e.port_index, e.channel, e.key), (-1, -1, -1, -1));
+        assert!(
+            e.value.is_finite() && (-1.0..=1.0).contains(&e.value),
+            "out of range: {}",
+            e.value
+        );
+        min_v = min_v.min(e.value);
+        max_v = max_v.max(e.value);
+        if prev <= 0.0 && e.value > 0.0 {
+            slow_crossings += 1;
+        }
+        prev = e.value;
+    }
+    assert!(min_v < -0.9, "bipolar triangle should reach near -1, got min={min_v}");
+    assert!(max_v > 0.9, "bipolar triangle should reach near +1, got max={max_v}");
+    assert!(slow_crossings >= 3, "expected multiple cycles, got {slow_crossings}");
+
+    // 3. Speed tracking: raising slfo_speed from 58 (~8.4 Hz) to 63 (~11.9 Hz) increases cycles.
+    a.log.param_targets.clear();
+    a.block(BLOCK, vec![param(0, slfo_speed, 0, 63.0)]);
+    for _ in 0..375 {
+        a.block(BLOCK, vec![]);
+    }
+    let mut fast_crossings = 0usize;
+    let mut prev = 0.0f64;
+    for &e in &a.log.param_targets {
+        if prev <= 0.0 && e.value > 0.0 {
+            fast_crossings += 1;
+        }
+        prev = e.value;
+    }
+    assert!(
+        fast_crossings > slow_crossings,
+        "faster speed should cross zero more often: fast={fast_crossings}, slow={slow_crossings}"
+    );
+
+    // 4. Waveform tracking: square 50% (wave=6) hits +1.0 and -1.0; unipolar saw up (wave=2) stays in 0..=1.
+    a.log.param_targets.clear();
+    a.block(BLOCK, vec![param(0, slfo_wave, 0, 6.0)]);
+    for _ in 0..120 {
+        a.block(BLOCK, vec![]);
+    }
+    assert!(a.log.param_targets.iter().any(|e| (e.value - 1.0).abs() < 1e-6));
+    assert!(a.log.param_targets.iter().any(|e| (e.value + 1.0).abs() < 1e-6));
+    assert!(a.log.param_targets.iter().all(|e| e.value.abs() > 0.999));
+
+    a.log.param_targets.clear();
+    a.block(BLOCK, vec![param(0, slfo_wave, 0, 2.0)]);
+    for _ in 0..120 {
+        a.block(BLOCK, vec![]);
+    }
+    assert!(a.log.param_targets.iter().all(|e| (0.0..=1.0).contains(&e.value)));
+    assert!(a.log.param_targets.iter().any(|e| e.value > 0.8));
+
+    // 5. Idle behavior: release note -> eventually sleeps, last emitted event zeros lane 0,
+    //    and subsequent idle blocks emit nothing and sleep.
+    a.log.param_targets.clear();
+    a.block(BLOCK, vec![off(0, 0, 60, 1)]);
+    let mut slept = false;
+    for _ in 0..4000 {
+        if a.block(BLOCK, vec![]) == CLAP_PROCESS_SLEEP {
+            slept = true;
+            break;
+        }
+    }
+    assert!(slept, "plugin should sleep after note release finishes");
+    assert_eq!(
+        a.log.param_targets.last().map(|e| e.value),
+        Some(0.0),
+        "transition to idle should zero lane 0"
+    );
+    let count_at_idle = a.log.param_targets.len();
+    for _ in 0..10 {
+        assert_eq!(a.block(BLOCK, vec![]), CLAP_PROCESS_SLEEP);
+    }
+    assert_eq!(
+        a.log.param_targets.len(),
+        count_at_idle,
+        "idle blocks must not emit param-target events"
     );
 }

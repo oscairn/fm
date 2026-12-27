@@ -16,7 +16,7 @@ use oscairn_clap_sys::clap_sys::{
     audio_buffer::clap_audio_buffer,
     entry::clap_plugin_entry,
     events::*,
-    ext::{audio_ports::*, audio_ports_activation::*, log::*, note_ports::*, params::*, state::*},
+    ext::{audio_ports::*, audio_ports_activation::*, event_registry::*, log::*, note_ports::*, params::*, state::*},
     factory::plugin_factory::*,
     host::clap_host,
     id::{clap_id, CLAP_INVALID_ID},
@@ -211,6 +211,26 @@ impl Out {
             header: header::<clap_event_param_value>(0, CLAP_EVENT_PARAM_VALUE),
             param_id: id,
             cookie: core::ptr::null_mut(),
+            note_id: -1,
+            port_index: -1,
+            channel: -1,
+            key: -1,
+            value,
+        };
+        self.push(&e.header);
+    }
+
+    pub fn param_target(&self, space_id: u16, time: u32, lane: u32, mode: u32, value: f64) {
+        let e = oscairn_event_param_target {
+            header: clap_event_header {
+                size: core::mem::size_of::<oscairn_event_param_target>() as u32,
+                time,
+                space_id,
+                type_: OSCAIRN_EVENT_PARAM_TARGET as u16,
+                flags: 0,
+            },
+            lane,
+            mode,
             note_id: -1,
             port_index: -1,
             channel: -1,
@@ -610,11 +630,20 @@ unsafe extern "C" fn init(p: *const clap_plugin) -> bool {
     let mut host_params: *const clap_host_params = core::ptr::null();
     let mut host_state: *const clap_host_state = core::ptr::null();
     let mut host_log: *const clap_host_log = core::ptr::null();
+    let mut param_target_space: Option<u16> = None;
     if let Some(get) = unsafe { s.host.as_ref() }.and_then(|h| h.get_extension) {
         host_params = unsafe { get(s.host, CLAP_EXT_PARAMS.as_ptr()) }.cast();
         host_state = unsafe { get(s.host, CLAP_EXT_STATE.as_ptr()) }.cast();
         host_log = unsafe { get(s.host, CLAP_EXT_LOG.as_ptr()) }.cast();
+        let reg = unsafe { get(s.host, CLAP_EXT_EVENT_REGISTRY.as_ptr()) }.cast::<clap_host_event_registry>();
+        if let Some(query) = unsafe { reg.as_ref() }.and_then(|r| r.query) {
+            let mut space_id = 0u16;
+            if unsafe { query(s.host, ids::OSCAIRN_EVENT_SPACE_PARAM_TARGET.as_ptr(), &mut space_id) } {
+                param_target_space = Some(space_id);
+            }
+        }
     }
+    s.set_param_target_space(param_target_space);
     let mut refused = Vec::new();
     let models = discover_models(s.host, &mut refused);
     s.init_models(host_params, host_state, host_log, models, refused);
@@ -692,6 +721,9 @@ unsafe extern "C" fn get_extension(_: *const clap_plugin, id: *const c_char) -> 
             (&UI as *const oscairn_plugin_ui).cast()
         }
         x if x == OSCAIRN_EXT_ITEM_CHOICE => (&ITEM_CHOICE as *const OscairnPluginItemChoice).cast(),
+        x if x == ids::OSCAIRN_EXT_PARAM_TARGET_LANES => {
+            (&PARAM_TARGET_LANES as *const oscairn_plugin_param_target_lanes).cast()
+        }
         _ => core::ptr::null(),
     };
     table
@@ -1428,6 +1460,30 @@ unsafe extern "C" fn item_choice_get(
 static ITEM_CHOICE: OscairnPluginItemChoice = OscairnPluginItemChoice {
     set_item: Some(item_choice_set),
     get_item: Some(item_choice_get),
+};
+
+// ---- param-target lanes (oscairn.param-target-lanes/draft, RFC 0002) ----------------------------
+
+unsafe extern "C" fn param_target_lanes_count(_: *const clap_plugin) -> u32 {
+    1
+}
+
+unsafe extern "C" fn param_target_lanes_get(
+    _: *const clap_plugin,
+    index: u32,
+    info: *mut oscairn_param_target_lane_info,
+) -> bool {
+    let Some(info) = (unsafe { info.as_mut() }).filter(|_| index == 0) else {
+        return false;
+    };
+    info.lane = 0;
+    copy(b"Sound LFO", &mut info.name);
+    true
+}
+
+static PARAM_TARGET_LANES: oscairn_plugin_param_target_lanes = oscairn_plugin_param_target_lanes {
+    count: Some(param_target_lanes_count),
+    get: Some(param_target_lanes_get),
 };
 
 // ---- factory and entry --------------------------------------------------------------------------

@@ -21,8 +21,8 @@ use oscairn_clap_sys::clap_sys::ext::params::{clap_host_params, clap_param_resca
 use oscairn_clap_sys::clap_sys::ext::state::clap_host_state;
 use oscairn_clap_sys::clap_sys::process::*;
 use oscairn_clap_sys::{
-    oscairn_voice_budget_context, oscairn_voice_budget_importance, oscairn_voice_budget_least,
-    oscairn_voice_budget_note, OSCAIRN_VOICE_BUDGET_SELECTED, OSCAIRN_VOICE_BUDGET_STRUCK,
+    oscairn_param_target_mode, oscairn_voice_budget_context, oscairn_voice_budget_importance,
+    oscairn_voice_budget_least, oscairn_voice_budget_note, OSCAIRN_VOICE_BUDGET_SELECTED, OSCAIRN_VOICE_BUDGET_STRUCK,
 };
 use std::ffi::CString;
 use std::path::PathBuf;
@@ -256,6 +256,9 @@ pub struct Audio {
     pub prepares: u64,
     /// Slot of `ModelSwap` currently owned by the audio thread.
     model_read_slot: u8,
+    /// Whether a Sound LFO param-target event was emitted while voices were active and needs a
+    /// zeroing event when the engine goes idle.
+    slfo_active: bool,
 }
 
 pub struct Plugin {
@@ -280,6 +283,8 @@ pub struct Plugin {
     model_index: AtomicU32,
     model_count: AtomicU32,
     model_swap: Box<ModelSwap>,
+    /// Event space id for `oscairn.param-target`, or `u32::MAX` when unsupported by the host.
+    param_target_space: AtomicU32,
 }
 
 // the cells are reached as the module's comment says
@@ -366,10 +371,12 @@ impl Plugin {
                 cost: 0.0,
                 prepares: 0,
                 model_read_slot: 2,
+                slfo_active: false,
             }),
             model_index: AtomicU32::new(0),
             model_count: AtomicU32::new(1),
             model_swap: Box::new(ModelSwap::new()),
+            param_target_space: AtomicU32::new(u32::MAX),
         })
     }
 
@@ -416,6 +423,20 @@ impl Plugin {
         self.selected.get(channel).map_or(0, |s| usize::from(s.load(Relaxed)))
     }
 
+    /// Main thread: records the host's `oscairn.param-target` event space id (if supported).
+    pub fn set_param_target_space(&self, space: Option<u16>) {
+        self.param_target_space
+            .store(space.map_or(u32::MAX, u32::from), Relaxed);
+        let on = space.is_some();
+        self.exclusive(|a| a.engine.set_slfo_external(on));
+    }
+
+    /// The host's `oscairn.param-target` event space id, if supported.
+    pub fn param_target_space(&self) -> Option<u16> {
+        let v = self.param_target_space.load(Relaxed);
+        u16::try_from(v).ok()
+    }
+
     // ---- activation and reset ------------------------------------------------------------------
 
     /// Main thread: a new engine at `rate`, every prepared sound installed, every note gone.
@@ -426,8 +447,10 @@ impl Plugin {
         let model_data = m.model_data;
         self.model_swap.clear_dirty();
         self.model_dirty.store(false, Release);
+        let slfo_external = self.param_target_space().is_some();
         self.exclusive(|a| {
             a.engine = Engine::new(rate);
+            a.engine.set_slfo_external(slfo_external);
             a.engine.set_model(model_data);
             for (s, slot) in self
                 .slots
@@ -607,7 +630,7 @@ impl Plugin {
         for i in 0..NOTES as u32 {
             a.notes.end(&self.slots, None, 0, i);
         }
-        (a.owed_n, a.notes.fading, a.pedal, a.next) = (0, 0, 0, -1);
+        (a.owed_n, a.notes.fading, a.pedal, a.next, a.slfo_active) = (0, 0, 0, -1, false);
     }
 
     // ---- sound contexts ------------------------------------------------------------------------
@@ -1092,6 +1115,23 @@ impl Plugin {
                 ports.write(k, at, n, pair, w);
             } else {
                 Ports::add_ring(ring, k.saturating_sub(PORTS), k, at, n, pair, w);
+            }
+        }
+        if let (Some(space), Some(o)) = (self.param_target_space(), out) {
+            if n > 0 {
+                #[allow(clippy::unnecessary_cast)]
+                const MODULATE: u32 = oscairn_param_target_mode::OSCAIRN_PARAM_TARGET_MODULATE as u32;
+                let s0 = usize::from(a.selected[0]);
+                if a.engine.active() > 0 {
+                    let raw = f64::from(a.engine.slfo_output(s0, n));
+                    #[allow(clippy::manual_clamp)]
+                    let v = if raw.is_finite() { raw.max(-1.0).min(1.0) } else { 0.0 };
+                    o.param_target(space, time, 0, MODULATE, v);
+                    a.slfo_active = true;
+                } else if a.slfo_active {
+                    o.param_target(space, time, 0, MODULATE, 0.0);
+                    a.slfo_active = false;
+                }
             }
         }
     }
