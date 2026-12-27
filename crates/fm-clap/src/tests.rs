@@ -957,6 +957,74 @@ fn a_selection_on_a_sleeping_plugin_is_applied_by_the_next_block() {
 }
 
 #[test]
+fn selecting_two_distinct_patches_while_idle_emits_operator_and_envelope_param_values() {
+    let mut a = Inst::new();
+    assert_eq!(a.block(BLOCK, vec![]), CLAP_PROCESS_SLEEP);
+    let patch_a = c"fm-sound/1\nalgorithm=5\nop1.level=77 op1.coarse=3 op1.eg_time_attack=12 op1.eg_level_attack=88\nop2.level=44 op2.coarse=7 op2.eg_time_attack=25 op2.eg_level_attack=66\nop8.level=10\n";
+    let patch_b = c"fm-sound/1\nalgorithm=19\nop1.level=33 op1.coarse=9 op1.eg_time_attack=41 op1.eg_level_attack=55\nop2.level=91 op2.coarse=2 op2.eg_time_attack=63 op2.eg_level_attack=92\nop8.level=60\n";
+    let id_a = a.prepare(c"patch_a", patch_a);
+    let id_b = a.prepare(c"patch_b", patch_b);
+    let c = a.contexts();
+    let params: &clap_plugin_params = a.ext(CLAP_EXT_PARAMS);
+    let get = |a: &Inst, id: u32| -> f64 {
+        let mut v = -1.0;
+        assert!(unsafe { params.get_value.unwrap()(a.p, id, &mut v) });
+        v
+    };
+
+    // Switch to patch A while idle (no input events): must emit PARAM_VALUE even though the block sleeps.
+    a.log.params.clear();
+    assert!(unsafe { c.select.unwrap()(a.p, id_a, -1) });
+    assert_eq!(a.block(BLOCK, vec![]), CLAP_PROCESS_SLEEP);
+    let expected_a = [
+        (30, 5.0),    // algorithm
+        (1064, 77.0), // op1.level
+        (1042, 3.0),  // op1.coarse
+        (1058, 12.0), // op1.eg_time_attack
+        (1054, 88.0), // op1.eg_level_attack
+        (1164, 44.0), // op2.level
+        (1142, 7.0),  // op2.coarse
+        (1158, 25.0), // op2.eg_time_attack
+        (1154, 66.0), // op2.eg_level_attack
+        (1764, 10.0), // op8.level
+    ];
+    for (id, want) in expected_a {
+        assert!(
+            a.log.params.contains(&(id, want)),
+            "patch A: expected emitted PARAM_VALUE ({id}, {want}), got {:?}",
+            a.log.params.iter().filter(|(p, _)| *p == id).collect::<Vec<_>>()
+        );
+        assert_eq!(get(&a, id), want, "patch A: get_value({id})");
+    }
+
+    // Switch to patch B while still idle: must emit PARAM_VALUE for every changed operator & envelope param.
+    a.log.params.clear();
+    assert!(unsafe { c.select.unwrap()(a.p, id_b, -1) });
+    assert_eq!(a.block(BLOCK, vec![]), CLAP_PROCESS_SLEEP);
+    let expected_b = [
+        (30, 19.0),
+        (1064, 33.0),
+        (1042, 9.0),
+        (1058, 41.0),
+        (1054, 55.0),
+        (1164, 91.0),
+        (1142, 2.0),
+        (1158, 63.0),
+        (1154, 92.0),
+        (1764, 60.0),
+    ];
+    for ((id, want_b), (_, want_a)) in expected_b.into_iter().zip(expected_a) {
+        assert_ne!(want_a, want_b);
+        assert!(
+            a.log.params.contains(&(id, want_b)),
+            "patch B: expected emitted PARAM_VALUE ({id}, {want_b}), got {:?}",
+            a.log.params.iter().filter(|(p, _)| *p == id).collect::<Vec<_>>()
+        );
+        assert_eq!(get(&a, id), want_b, "patch B: get_value({id})");
+    }
+}
+
+#[test]
 fn a_state_load_asks_for_a_block() {
     let mut a = Inst::new();
     a.block(BLOCK, vec![]);

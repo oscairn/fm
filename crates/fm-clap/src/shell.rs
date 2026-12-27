@@ -1026,6 +1026,7 @@ impl Plugin {
         let ring = core::mem::replace(&mut a.ring, core::ptr::null());
         self.take_model(a);
         self.apply_selections(a, out.as_ref());
+        self.show(a, out.as_ref());
         for &(id, channel, key) in a.owed.iter().take(a.owed_n) {
             if let Some(o) = &out {
                 o.note_end(0, id, channel, key);
@@ -1039,7 +1040,6 @@ impl Plugin {
             return CLAP_PROCESS_SLEEP;
         }
         self.limits(a);
-        self.show(a, out.as_ref());
         let events = crate::ffi::events_in(pr);
         let mut e = 0usize;
         let mut at = 0usize;
