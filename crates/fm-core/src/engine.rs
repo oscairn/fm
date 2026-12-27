@@ -1641,6 +1641,13 @@ pub struct Engine {
     at: usize,
     /// Each sound's sound LFO.
     slfo: [Slfo; SOUNDS],
+    /// Each sound's latest sound LFO value (`-1..=1`), for external control output.
+    slfo_out: [f32; SOUNDS],
+    /// Sounds whose `slfo` was stepped during the current `render_buses` call, a bit each.
+    slfo_stepped: u8,
+    /// When true, step the sound LFO during `render_sound` even without engine-internal
+    /// destinations so the host can read it via [`Engine::slfo_output`].
+    slfo_external: bool,
     /// A mono sound's keys still down whose notes another took over, oldest first.
     keys: [[Held; KEYS]; SOUNDS],
     keys_n: [u8; SOUNDS],
@@ -1767,6 +1774,9 @@ impl Engine {
             tick: ((laws::GLIDE_TICK_MS * rate / 1000.0 * 65536.0 + 0.5) as u64).max(1),
             at: 0,
             slfo: [SLFO0; SOUNDS],
+            slfo_out: [0.0; SOUNDS],
+            slfo_stepped: 0,
+            slfo_external: false,
             keys: [[Held::default(); KEYS]; SOUNDS],
             keys_n: [0; SOUNDS],
             rate,
@@ -1980,6 +1990,7 @@ impl Engine {
         (self.ctl, self.sost) = ([CTL_REST; SOUNDS], 0);
         (0..SOUNDS).for_each(|s| self.refresh(s));
         (self.clock, self.at, self.slfo, self.keys_n) = (0, 0, [SLFO0; SOUNDS], [0; SOUNDS]);
+        (self.slfo_out, self.slfo_stepped) = ([0.0; SOUNDS], 0);
         let tempo = self.budget.tempo;
         (self.pan_on, self.delayed_n, self.budget) = (false, 0, Budget { tempo, ..BUDGET0 });
         (self.key_pat, self.key_pat_dirty) = ([[0; W]; LANES], [0; LANES]);
@@ -2010,6 +2021,32 @@ impl Engine {
     /// runs free while no voice sounds (a sound LFO moves only while its sound plays).
     pub fn skip(&mut self, frames: u64) {
         self.clock = self.clock.wrapping_add(frames);
+    }
+
+    /// Enables stepping the sound LFO during [`Engine::render_buses`] even when a sound has no
+    /// engine-internal sound LFO destination, so a host can read it via [`Engine::slfo_output`].
+    pub fn set_slfo_external(&mut self, on: bool) {
+        self.slfo_external = on;
+    }
+
+    /// The sound LFO's current bipolar value (`-1..=1`, wave times envelope) for `sound` at the end
+    /// of the last [`Engine::render_buses`] stretch of `frames` frames. If `sound` was not stepped
+    /// during that stretch (for example, when no voice of `sound` was sounding), advances it by
+    /// `frames` frames first.
+    pub fn slfo_output(&mut self, sound: usize, frames: usize) -> f32 {
+        if has(u32::from(self.slfo_stepped), sound) {
+            return self.slfo_out.get(sound).copied().unwrap_or(0.0);
+        }
+        let (Some(p), Some(l)) = (self.sounds.get(sound), self.slfo.get_mut(sound)) else {
+            return 0.0;
+        };
+        let mut sv = [0.0f32; BLOCK / STEP];
+        let last = l.steps(p, self.rate, frames.min(BLOCK), &mut sv);
+        if let Some(o) = self.slfo_out.get_mut(sound) {
+            *o = last;
+        }
+        self.slfo_stepped |= bit(sound);
+        last
     }
 
     /// Fades out the note `id` of `sound` as a shed note (a note still waiting out its key-on
@@ -3158,6 +3195,7 @@ impl Engine {
         end: &mut impl FnMut(NoteEnd),
     ) -> Written {
         let frames = frames.min(BLOCK);
+        self.slfo_stepped = 0;
         let mut w = Written::default();
         // values staged since the last block, each sound prepared once
         for sound in 0..if self.staged != 0 { SOUNDS } else { 0 } {
@@ -3308,8 +3346,16 @@ impl Engine {
         let clock = self.clock;
         // the sound LFO at each step's end, once for all the sound's lanes
         let mut sv = [0.0f32; BLOCK / STEP];
-        if let Some(l) = self.slfo.get_mut(usize::from(sound)).filter(|_| p.slfo != 0) {
-            l.steps(p, self.rate, to.saturating_sub(from), &mut sv);
+        if let Some(l) = self
+            .slfo
+            .get_mut(usize::from(sound))
+            .filter(|_| p.slfo != 0 || self.slfo_external)
+        {
+            let last = l.steps(p, self.rate, to.saturating_sub(from), &mut sv);
+            if let Some(o) = self.slfo_out.get_mut(usize::from(sound)) {
+                *o = last;
+            }
+            self.slfo_stepped |= bit(usize::from(sound));
         }
         // only the lanes in use: a filter over every lane, the bit tested first, still touched about
         // 40 lines more a block (measured); clearing bits in this loop changed the operator kernel's code
@@ -3418,8 +3464,16 @@ impl Engine {
         };
         let clock = self.clock;
         let mut sv = [0.0f32; BLOCK / STEP];
-        if let Some(l) = self.slfo.get_mut(usize::from(sound)).filter(|_| p.slfo != 0) {
-            l.steps(p, self.rate, to.saturating_sub(from), &mut sv);
+        if let Some(l) = self
+            .slfo
+            .get_mut(usize::from(sound))
+            .filter(|_| p.slfo != 0 || self.slfo_external)
+        {
+            let last = l.steps(p, self.rate, to.saturating_sub(from), &mut sv);
+            if let Some(o) = self.slfo_out.get_mut(usize::from(sound)) {
+                *o = last;
+            }
+            self.slfo_stepped |= bit(usize::from(sound));
         }
         let (y1, y4) = (&mut self.y1, &mut self.y4);
         let latched = &self.latched;
@@ -3616,11 +3670,13 @@ impl Slfo {
     }
 
     /// Runs `frames` frames on in control steps of 16 (the last shorter), its value at each step's
-    /// end into `out`: the wave (-1 to 1) times the envelope.
-    fn steps(&mut self, p: &Prepared, rate: f64, frames: usize, out: &mut [f32; BLOCK / STEP]) {
+    /// end into `out`: the wave (-1 to 1) times the envelope. Returns the final step's value (or
+    /// the current value when `frames == 0`).
+    fn steps(&mut self, p: &Prepared, rate: f64, frames: usize, out: &mut [f32; BLOCK / STEP]) -> f32 {
         let inc = lfo_inc(p.slfo_hz, rate);
         let env = p.slfo_env.map(|s| s * rate as f32);
         let mut left = frames;
+        let mut last = slfo_wave(p, self.ph, self.held) * slfo_env(self.t as f32, &env);
         for v in out.iter_mut() {
             if left == 0 {
                 break;
@@ -3641,8 +3697,10 @@ impl Slfo {
                 self.draw(p);
             }
             (self.ph, self.t) = (next, self.t.saturating_add(run));
-            *v = slfo_wave(p, next, self.held) * slfo_env(self.t as f32, &env);
+            last = slfo_wave(p, next, self.held) * slfo_env(self.t as f32, &env);
+            *v = last;
         }
+        last
     }
 }
 
