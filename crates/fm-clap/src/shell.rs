@@ -1215,7 +1215,11 @@ impl Plugin {
             }
             return;
         };
-        let velocity = velocity.clamp(1.0, 127.0) as f32;
+        let velocity = if velocity.is_finite() {
+            velocity.clamp(1.0, 127.0) as f32
+        } else {
+            1.0
+        };
         a.events.push(
             frame,
             s,

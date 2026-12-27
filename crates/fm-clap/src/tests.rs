@@ -1188,3 +1188,52 @@ fn saved_states_of_every_covered_version_open() {
     }
     assert!(opened >= SAVED_STATES.len(), "no saved states found");
 }
+
+#[test]
+fn activate_rejects_non_finite_and_non_positive_rates() {
+    let factory = unsafe {
+        assert!((clap_entry.init.unwrap())(c"".as_ptr()));
+        (clap_entry.get_factory.unwrap())(CLAP_PLUGIN_FACTORY_ID.as_ptr()) as *const clap_plugin_factory
+    };
+    let host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: core::ptr::null_mut(),
+        name: c"t".as_ptr(),
+        vendor: c"t".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"0".as_ptr(),
+        get_extension: None,
+        request_restart: None,
+        request_process: None,
+        request_callback: None,
+    };
+    unsafe {
+        let p = ((*factory).create_plugin.unwrap())(factory, &host, c"org.oscairn.fm".as_ptr());
+        assert!(!p.is_null());
+        assert!(((*p).init.unwrap())(p));
+        let act = (*p).activate.unwrap();
+        for bad in [0.0, -48_000.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!act(p, bad, 1, 256), "should reject rate={bad}");
+        }
+        assert!(act(p, 48_000.0, 1, 256));
+        ((*p).deactivate.unwrap())(p);
+        ((*p).destroy.unwrap())(p);
+    }
+}
+
+#[test]
+fn non_finite_note_on_velocity_renders_finite_audio() {
+    let a = Inst::new();
+    let out = rendered(
+        a,
+        vec![
+            note(CLAP_EVENT_NOTE_ON, 0, 0, 60, 1, f64::NAN),
+            note(CLAP_EVENT_NOTE_ON, 0, 0, 64, 2, f64::INFINITY),
+            note(CLAP_EVENT_NOTE_ON, 0, 0, 67, 3, f64::NEG_INFINITY),
+        ],
+    );
+    assert!(
+        out.iter().all(|x| x.is_finite()),
+        "non-finite sample from NaN/Inf velocity"
+    );
+}
