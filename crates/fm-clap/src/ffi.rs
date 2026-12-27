@@ -626,6 +626,9 @@ unsafe extern "C" fn destroy(p: *const clap_plugin) {
 }
 
 unsafe extern "C" fn activate(p: *const clap_plugin, rate: f64, _: u32, max: u32) -> bool {
+    if !rate.is_finite() || rate <= 0.0 {
+        return false;
+    }
     let s = unsafe { this(p) };
     s.activate(rate, max);
     s.active.store(true, Relaxed);
