@@ -1223,6 +1223,44 @@ fn midi_pedal_bend_and_all_notes_off() {
 }
 
 #[test]
+fn wildcard_choke_and_cc120_cc123_release_sustained_notes() {
+    let cases: [(&str, Ev); 3] = [
+        ("wildcard NOTE_CHOKE", note(CLAP_EVENT_NOTE_CHOKE, 0, -1, -1, -1, 0.0)),
+        ("CC 120 All Sound Off", midi(0, [0xb0, 120, 0])),
+        ("CC 123 All Notes Off", midi(0, [0xb0, 123, 0])),
+    ];
+    for (label, panic_ev) in cases {
+        let mut a = Inst::new();
+        // Hold sustain pedal, play key 60 and release it under sustain, keep key 64 held.
+        a.block(
+            BLOCK,
+            vec![
+                midi(0, [0xb0, 64, 127]),
+                on(1, 0, 60, 10),
+                on(2, 0, 64, 11),
+                off(4, 0, 60, 10),
+            ],
+        );
+        for _ in 0..20 {
+            a.block(BLOCK, vec![]);
+        }
+        assert_eq!((a.ended(10), a.ended(11)), (0, 0), "{label}: sustain holds both notes");
+        a.block(BLOCK, vec![panic_ev]);
+        for _ in 0..2000 {
+            if a.ended(10) > 0 && a.ended(11) > 0 {
+                break;
+            }
+            a.block(BLOCK, vec![]);
+        }
+        assert_eq!(
+            (a.ended(10), a.ended(11)),
+            (1, 1),
+            "{label}: must release both sustained and held notes"
+        );
+    }
+}
+
+#[test]
 fn reset_ends_everything_silently() {
     let mut a = Inst::new();
     a.block(BLOCK, vec![on(0, 0, 60, 1), on(0, 0, 64, 2)]);

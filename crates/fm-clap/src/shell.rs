@@ -1287,12 +1287,12 @@ impl Plugin {
         let mut slots = 0u8;
         for i in 0..NOTES as u32 {
             let Some(n) = notes.n.get_mut(i as usize) else { continue };
-            let hit = n.live
-                && n.held
-                && (id < 0 || n.id == id)
-                && (channel < 0 || n.channel == channel)
-                && (key < 0 || n.key == key);
-            if hit && oldest.is_none_or(|o| o == Some(i)) {
+            let matches =
+                n.live && (id < 0 || n.id == id) && (channel < 0 || n.channel == channel) && (key < 0 || n.key == key);
+            if matches && key < 0 {
+                slots |= bit(n.slot);
+            }
+            if matches && n.held && oldest.is_none_or(|o| o == Some(i)) {
                 n.held = false;
                 slots |= bit(n.slot);
                 events.push(frame, n.slot, Kind::Off { id: i });
