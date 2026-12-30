@@ -655,7 +655,7 @@ unsafe extern "C" fn destroy(p: *const clap_plugin) {
 }
 
 unsafe extern "C" fn activate(p: *const clap_plugin, rate: f64, _: u32, max: u32) -> bool {
-    if !rate.is_finite() || rate <= 0.0 {
+    if !rate.is_finite() || !(1.0..=1e7).contains(&rate) {
         return false;
     }
     let s = unsafe { this(p) };
@@ -917,9 +917,10 @@ unsafe extern "C" fn params_from_text(p: *const clap_plugin, id: clap_id, t: *co
     }
     let x = match t {
         "Main" if id == BUS_ID => Some(0.0),
-        _ => t.strip_prefix("Bus ").unwrap_or(t).parse::<f64>().ok(),
+        _ if id == BUS_ID => t.strip_prefix("Bus ").unwrap_or(t).parse::<f64>().ok(),
+        _ => t.parse::<f64>().ok(),
     };
-    match x.filter(|_| known(id)) {
+    match x.filter(|x| x.is_finite() && known(id)) {
         Some(x) => {
             *v = x;
             true

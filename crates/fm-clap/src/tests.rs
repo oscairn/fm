@@ -1375,8 +1375,12 @@ fn activate_rejects_non_finite_and_non_positive_rates() {
         assert!(!p.is_null());
         assert!(((*p).init.unwrap())(p));
         let act = (*p).activate.unwrap();
-        for bad in [0.0, -48_000.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for bad in [0.0, -48_000.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e-40, 1e40] {
             assert!(!act(p, bad, 1, 256), "should reject rate={bad}");
+        }
+        for good in [44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0] {
+            assert!(act(p, good, 1, 256), "should accept rate={good}");
+            ((*p).deactivate.unwrap())(p);
         }
         assert!(act(p, 48_000.0, 1, 256));
         ((*p).deactivate.unwrap())(p);
@@ -1567,4 +1571,43 @@ fn sound_lfo_control_output_tracks_wave_speed_range_and_idle() {
         count_at_idle,
         "idle blocks must not emit param-target events"
     );
+}
+
+#[test]
+fn params_from_text_rejects_non_finite_and_misplaced_bus_prefix() {
+    let a = Inst::new();
+    let params: &clap_plugin_params = a.ext(CLAP_EXT_PARAMS);
+    let from_text = params.text_to_value.unwrap();
+    let algo_id = u32::from(fm_core::params::Common::Algorithm as u16);
+    let mut v = 0.0;
+    for bad in [c"NaN", c"inf", c"-inf", c"infinity"] {
+        assert!(!unsafe { from_text(a.p, algo_id, bad.as_ptr(), &mut v) });
+        assert!(!unsafe { from_text(a.p, BUS_ID, bad.as_ptr(), &mut v) });
+    }
+    assert!(unsafe { from_text(a.p, BUS_ID, c"Bus 2".as_ptr(), &mut v) });
+    assert_eq!(v, 2.0);
+    assert!(!unsafe { from_text(a.p, algo_id, c"Bus 2".as_ptr(), &mut v) });
+}
+
+#[test]
+fn non_finite_expressions_and_extreme_block_sizes() {
+    let mut a = Inst::new();
+    // 0-frame block with note-on and non-finite expressions
+    a.block(
+        0,
+        vec![
+            note(CLAP_EVENT_NOTE_ON, 0, 0, 60, 1, 0.8),
+            expression(0, CLAP_NOTE_EXPRESSION_PRESSURE, 0, 1, f64::NAN),
+            expression(0, CLAP_NOTE_EXPRESSION_PRESSURE, 0, 1, f64::INFINITY),
+            expression(0, CLAP_NOTE_EXPRESSION_VOLUME, 0, 1, f64::NAN),
+            expression(0, CLAP_NOTE_EXPRESSION_VOLUME, 0, 1, f64::INFINITY),
+        ],
+    );
+    // 1-frame block and 4096-frame block
+    a.block(1, vec![]);
+    assert!(a.out[0][0].iter().chain(&a.out[0][1]).all(|x| x.is_finite()));
+    a.block(4096, vec![]);
+    assert_eq!(a.out[0][0].len(), 4097);
+    assert!(a.out[0][0].iter().chain(&a.out[0][1]).all(|x| x.is_finite()));
+    assert!(a.out[0][0].iter().any(|&x| x.abs() > 1e-4));
 }

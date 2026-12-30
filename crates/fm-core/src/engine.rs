@@ -1377,7 +1377,9 @@ impl Lane {
                 .wrapping_add(laws::cents_steps(cents));
             let hz = laws::steps_hz(steps);
             let hz = if fixed { hz.min(laws::FIXED_MAX_HZ) } else { hz };
-            let inc = (hz / rate * 4_294_967_296.0) as u32;
+            // keep base increments below 2^31 so `incs`'s signed `i32_to_f32` and `pitch`'s ramp
+            // subtraction never wrap across the sign bit
+            let inc = (hz / rate * 4_294_967_296.0).min(f64::from(MAX_INC)) as u32;
             put(&mut pt.base, op, s, inc);
             put(&mut self.inc, op, s, inc);
             let e = p.opeg.get(op).copied().unwrap_or([0.0; 4]);
@@ -1750,8 +1752,15 @@ const BUDGET0: Budget = Budget {
 };
 
 impl Engine {
-    /// An engine at `rate` Hz, every sound the default sound.
+    /// An engine at `rate` Hz, every sound the default sound. Non-finite or non-positive rates
+    /// fall back to 48 kHz; extreme rates are clamped so `f32` reciprocal and filter math stay
+    /// finite.
     pub fn new(rate: f64) -> Engine {
+        let rate = if rate.is_finite() && rate > 0.0 {
+            rate.clamp(1.0, 1e7)
+        } else {
+            48000.0
+        };
         let p = Prepared::new(&Sound::default());
         let steps = (SHED_MS * rate / 1000.0 / STEP as f64 + 0.5).max(1.0);
         Engine {
@@ -2935,7 +2944,7 @@ impl Engine {
                     }
                     let d = laws::detune_steps(i32::from(b), key).wrapping_sub(laws::detune_steps(i32::from(a), key));
                     let k = laws::exp2(f64::from(d) / 2048.0);
-                    let scale = |x: u32| (f64::from(x) * k).min(f64::from(u32::MAX)) as u32;
+                    let scale = |x: u32| (f64::from(x) * k).min(f64::from(MAX_INC)) as u32;
                     let (base, inc) = (scale(get(&l.pt.base, op, s)), scale(get(&l.inc, op, s)));
                     put(&mut l.pt.base, op, s, base);
                     put(&mut l.inc, op, s, inc);
@@ -3329,7 +3338,7 @@ impl Engine {
             bend: self.bend.get(usize::from(sound)).map_or(0.0, |&b| {
                 laws::bend_steps(i32::from(b), i32::from(p.bend.0), i32::from(p.bend.1)) as f32 / 2048.0
             }) + m.map_or(0.0, |m| m.pitch),
-            fixed_max: (laws::FIXED_MAX_HZ / self.rate * 4_294_967_296.0) as f32,
+            fixed_max: ((laws::FIXED_MAX_HZ / self.rate * 4_294_967_296.0) as f32).min(MAX_INC),
             tick: self.tick,
             lfo_inc: if lfo_speed == p.lfo_speed.1 {
                 lfo_inc(p.lfo_hz, self.rate)
@@ -3448,7 +3457,7 @@ impl Engine {
             ms: (1000.0 / self.rate) as f32,
             bend: laws::bend_steps(i32::from(bend), i32::from(p.bend.0), i32::from(p.bend.1)) as f32 / 2048.0
                 + m.map_or(0.0, |m| m.pitch),
-            fixed_max: (laws::FIXED_MAX_HZ / self.rate * 4_294_967_296.0) as f32,
+            fixed_max: ((laws::FIXED_MAX_HZ / self.rate * 4_294_967_296.0) as f32).min(MAX_INC),
             tick: self.tick,
             lfo_inc: if lfo_speed == p.lfo_speed.1 {
                 lfo_inc(p.lfo_hz, self.rate)
@@ -8285,5 +8294,78 @@ mod tests {
         let mut got = Vec::new();
         crate::coverage::not_covered(&bad, |p, v, _| got.push((p.id, v)));
         assert_eq!(got, vec![(600, 2)]);
+    }
+
+    #[test]
+    fn invalid_and_extreme_sample_rates_render_finite_audio() {
+        let p = sound(
+            "algorithm=1 feedback=5\n\
+             filter_type=0 cutoff=700 resonance=60 filter_eg_depth=40\n\
+             slfo_wave=0 slfo_speed=20 slfo_dest1=72 slfo_depth1=30\n\
+             op1.level=99 op8.level=99 op8.coarse=31\n",
+        );
+        for rate in [
+            0.0,
+            -48_000.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1e-40,
+            1e40,
+            22_050.0,
+            44_100.0,
+            48_000.0,
+            88_200.0,
+            96_000.0,
+            192_000.0,
+        ] {
+            let mut e = Engine::new(rate);
+            e.set_sound(0, &p);
+            e.note_on(0, 1, 127, 127.0, &mut |_| {});
+            e.bend(0, 8191);
+            let mut out = [[0.0; BLOCK]; 2];
+            for _ in 0..8 {
+                e.render::<Native>(&mut out, &mut |_| {});
+                assert!(
+                    out[0].iter().chain(&out[1]).all(|x| x.is_finite()),
+                    "non-finite sample at rate={rate}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn high_frequency_base_increment_stays_below_i32_sign_bit() {
+        let p = sound(
+            "algorithm=1\n\
+             lfo_wave=0 lfo_speed=40 lfo_pitch_depth=60\n\
+             op1.level=99 op1.coarse=31 op1.lfo_pitch_offset=7\n\
+             op8.level=99 op8.mode=1 op8.coarse=31 op8.fine=127\n",
+        );
+        for rate in [22_050.0, 44_100.0, 48_000.0] {
+            let mut nat = Engine::new(rate);
+            let mut sca = Engine::new(rate);
+            nat.set_sound(0, &p);
+            sca.set_sound(0, &p);
+            nat.note_on(0, 1, 127, 127.0, &mut |_| {});
+            sca.note_on(0, 1, 127, 127.0, &mut |_| {});
+            nat.bend(0, 8191);
+            sca.bend(0, 8191);
+            for lane in nat.live() {
+                for op in 0..OPS {
+                    assert!(
+                        lane.pt.base[op][0] <= MAX_INC as u32 && lane.inc[op][0] <= MAX_INC as u32,
+                        "increment exceeded MAX_INC at rate={rate} op={op}"
+                    );
+                }
+            }
+            let (mut a, mut b) = ([[0.0; BLOCK]; 2], [[0.0; BLOCK]; 2]);
+            for _ in 0..8 {
+                nat.render::<Native>(&mut a, &mut |_| {});
+                sca.render::<scalar::F>(&mut b, &mut |_| {});
+                assert_eq!(a, b, "native and scalar diverged at rate={rate}");
+                assert!(a[0].iter().chain(&a[1]).all(|x| x.is_finite()));
+            }
+        }
     }
 }
