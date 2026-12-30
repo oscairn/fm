@@ -1,10 +1,47 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The FM operators as a table that also chooses the operator (the contract's widget API 1, the page's shared selection "operator"):
 // a row for each of the eight operators, its number in the operator's color, its output level (a bar and the value), coarse ratio,
-// fine, mode and detune, each the plugin's own value text. A touch on a row, or a press on it (the dial, then ENTER), chooses it; a
-// knob turned on a row chooses it and changes its armed value, and a press on the chosen row arms the next of its five.
+// fine, mode and detune, each the plugin's own value text. A touch on a row's Op cell, or a press on a row (the dial, then ENTER),
+// chooses it; clicking or dragging Level sets it directly, dragging Coarse/Fine/Detune adjusts smoothly, and clicking Mode toggles
+// Ratio/Fixed. A knob turned on a row chooses it and changes its armed value, and a press on the chosen row arms the next of its five.
 // Bound, 40 parameters in this order: operator n (0 to 7) at 5 n, then level, coarse, fine, mode, detune.
 import { OscairnWidget, Theme, Stop } from "@oscairn/widget-1.slint";
+
+component DragCell {
+    in property <string> label;
+    in property <float> value;
+    callback press();
+    callback drag(float);
+    callback release();
+    property <float> v0;
+    property <bool> dragging;
+    Text {
+        width: 100%; height: 100%;
+        color: Theme.ink; font-size: Theme.small;
+        horizontal-alignment: center; vertical-alignment: center;
+        text: root.label;
+    }
+    TouchArea {
+        width: 100%; height: 100%;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.v0 = root.value;
+                root.dragging = true;
+                root.press();
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                if (root.dragging) {
+                    root.dragging = false;
+                    root.release();
+                }
+            }
+        }
+        moved => {
+            if (root.dragging) {
+                root.drag(max(0, min(1, root.v0 + ((self.mouse-x - self.pressed-x) - (self.mouse-y - self.pressed-y)) / 120px)));
+            }
+        }
+    }
+}
 
 export component Operators inherits OscairnWidget {
     in property <[float]> values;
@@ -12,14 +49,14 @@ export component Operators inherits OscairnWidget {
     in property <[int]> steps;
     in property <int> selected: -1;
     out property <[Stop]> stops: [
-        { x: 0, y: 0.1111, w: 1, h: 0.1111, label: "Operator 1", kind: "adjust", index: 0 },
-        { x: 0, y: 0.2222, w: 1, h: 0.1111, label: "Operator 2", kind: "adjust", index: 5 },
-        { x: 0, y: 0.3333, w: 1, h: 0.1111, label: "Operator 3", kind: "adjust", index: 10 },
-        { x: 0, y: 0.4444, w: 1, h: 0.1111, label: "Operator 4", kind: "adjust", index: 15 },
-        { x: 0, y: 0.5556, w: 1, h: 0.1111, label: "Operator 5", kind: "adjust", index: 20 },
-        { x: 0, y: 0.6667, w: 1, h: 0.1111, label: "Operator 6", kind: "adjust", index: 25 },
-        { x: 0, y: 0.7778, w: 1, h: 0.1111, label: "Operator 7", kind: "adjust", index: 30 },
-        { x: 0, y: 0.8889, w: 1, h: 0.1111, label: "Operator 8", kind: "adjust", index: 35 }
+        { x: 0, y: 1.0 / 9.0, w: 1, h: 1.0 / 9.0, label: "Operator 1", kind: "adjust", index: 0 },
+        { x: 0, y: 2.0 / 9.0, w: 1, h: 1.0 / 9.0, label: "Operator 2", kind: "adjust", index: 5 },
+        { x: 0, y: 3.0 / 9.0, w: 1, h: 1.0 / 9.0, label: "Operator 3", kind: "adjust", index: 10 },
+        { x: 0, y: 4.0 / 9.0, w: 1, h: 1.0 / 9.0, label: "Operator 4", kind: "adjust", index: 15 },
+        { x: 0, y: 5.0 / 9.0, w: 1, h: 1.0 / 9.0, label: "Operator 5", kind: "adjust", index: 20 },
+        { x: 0, y: 6.0 / 9.0, w: 1, h: 1.0 / 9.0, label: "Operator 6", kind: "adjust", index: 25 },
+        { x: 0, y: 7.0 / 9.0, w: 1, h: 1.0 / 9.0, label: "Operator 7", kind: "adjust", index: 30 },
+        { x: 0, y: 8.0 / 9.0, w: 1, h: 1.0 / 9.0, label: "Operator 8", kind: "adjust", index: 35 }
     ];
     callback begin(int);
     callback set(int, float);
@@ -52,11 +89,82 @@ export component Operators inherits OscairnWidget {
     Rectangle { x: root.colx[root.armed + 1] * root.width; y: (root.selected + 1) * root.rowh + 2px; width: root.colw[root.armed + 1] * root.width; height: root.rowh - 4px; visible: root.selected >= 0; border-width: Theme.hair; border-color: Theme.ink; }
     for n in 8: Rectangle {
         y: (n + 1) * root.rowh; width: root.width; height: root.rowh;
-        // Only the bar and the texts read values, each its own row, so a change repaints that cell.
-        Text { x: 0; width: root.colw[0] * root.width; color: Theme.operators[n]; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: n + 1; }
-        Rectangle { x: root.colx[1] * root.width + 2px; y: 2px; width: (root.colw[1] * root.width - 4px) * root.values[n * 5]; height: root.rowh - 4px; background: Theme.operators[n].with-alpha(0.6); }
-        Text { x: root.colx[1] * root.width; width: root.colw[1] * root.width; color: Theme.ink; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: root.texts[n * 5]; }
-        for k in 4: Text { x: root.colx[k + 2] * root.width; width: root.colw[k + 2] * root.width; color: Theme.ink; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; text: root.texts[n * 5 + k + 1]; }
-        TouchArea { pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.choose(n); } } }
+        // Op # column: click selects the operator.
+        Rectangle {
+            x: 0; y: 0; width: root.colw[0] * root.width; height: root.rowh;
+            Text { width: 100%; height: 100%; color: Theme.operators[n]; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: n + 1; }
+            TouchArea {
+                width: 100%; height: 100%;
+                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.choose(n); } }
+            }
+        }
+        // Level column: click or horizontal drag immediately sets operator level.
+        Rectangle {
+            x: root.colx[1] * root.width; y: 0; width: root.colw[1] * root.width; height: root.rowh;
+            Rectangle { x: 2px; y: 2px; width: max(0px, parent.width - 4px) * root.values[n * 5]; height: root.rowh - 4px; background: Theme.operators[n].with-alpha(0.6); }
+            Text { width: 100%; height: 100%; color: Theme.ink; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: root.texts[n * 5]; }
+            TouchArea {
+                width: 100%; height: 100%;
+                property <bool> dragging;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        root.choose(n);
+                        root.armed = 0;
+                        self.dragging = true;
+                        root.begin(n * 5);
+                        root.set(n * 5, max(0, min(1, (self.mouse-x - 2px) / max(1px, self.width - 4px))));
+                    } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        if (self.dragging) {
+                            self.dragging = false;
+                            root.end(n * 5);
+                        }
+                    }
+                }
+                moved => {
+                    if (self.dragging) {
+                        root.set(n * 5, max(0, min(1, (self.mouse-x - 2px) / max(1px, self.width - 4px))));
+                    }
+                }
+            }
+        }
+        // Coarse, Fine, Detune: click selects & arms, horizontal/vertical drag adjusts smoothly.
+        DragCell {
+            x: root.colx[2] * root.width; y: 0; width: root.colw[2] * root.width; height: root.rowh;
+            label: root.texts[n * 5 + 1]; value: root.values[n * 5 + 1];
+            press => { root.choose(n); root.armed = 1; root.begin(n * 5 + 1); }
+            drag(v) => { root.set(n * 5 + 1, v); }
+            release => { root.end(n * 5 + 1); }
+        }
+        DragCell {
+            x: root.colx[3] * root.width; y: 0; width: root.colw[3] * root.width; height: root.rowh;
+            label: root.texts[n * 5 + 2]; value: root.values[n * 5 + 2];
+            press => { root.choose(n); root.armed = 2; root.begin(n * 5 + 2); }
+            drag(v) => { root.set(n * 5 + 2, v); }
+            release => { root.end(n * 5 + 2); }
+        }
+        // Mode column: click selects & arms Mode and toggles Ratio/Fixed.
+        Rectangle {
+            x: root.colx[4] * root.width; y: 0; width: root.colw[4] * root.width; height: root.rowh;
+            Text { width: 100%; height: 100%; color: Theme.ink; font-size: Theme.small; horizontal-alignment: center; vertical-alignment: center; text: root.texts[n * 5 + 3]; }
+            TouchArea {
+                width: 100%; height: 100%;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        root.choose(n);
+                        root.armed = 3;
+                        root.begin(n * 5 + 3);
+                        root.set(n * 5 + 3, root.values[n * 5 + 3] < 0.5 ? 1.0 : 0.0);
+                        root.end(n * 5 + 3);
+                    }
+                }
+            }
+        }
+        DragCell {
+            x: root.colx[5] * root.width; y: 0; width: root.colw[5] * root.width; height: root.rowh;
+            label: root.texts[n * 5 + 4]; value: root.values[n * 5 + 4];
+            press => { root.choose(n); root.armed = 4; root.begin(n * 5 + 4); }
+            drag(v) => { root.set(n * 5 + 4, v); }
+            release => { root.end(n * 5 + 4); }
+        }
     }
 }
