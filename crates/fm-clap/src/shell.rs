@@ -1206,6 +1206,9 @@ impl Plugin {
             ..
         } = a;
         if kind == CLAP_NOTE_EXPRESSION_PRESSURE {
+            if !value.is_finite() {
+                return;
+            }
             let value = (value.clamp(0.0, 1.0) * 127.0).round() as u8;
             let kind = Kind::Control { cc: PRESSURE, value };
             match selected.get(channel as usize) {
