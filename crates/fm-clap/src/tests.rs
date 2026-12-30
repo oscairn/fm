@@ -1611,3 +1611,30 @@ fn non_finite_expressions_and_extreme_block_sizes() {
     assert!(a.out[0][0].iter().chain(&a.out[0][1]).all(|x| x.is_finite()));
     assert!(a.out[0][0].iter().any(|&x| x.abs() > 1e-4));
 }
+
+#[test]
+fn contexts_prepare_rejects_huge_out_of_i16_values() {
+    let a = Inst::new();
+    let c = a.contexts();
+    let algo_id = u32::from(fm_core::params::Common::Algorithm as u16);
+    for bad in [1e20, -1e20, f64::NAN, f64::INFINITY] {
+        let vals = [oscairn_sound_parameter {
+            id: algo_id,
+            value: bad,
+        }];
+        let mut msg = [0 as c_char; 128];
+        let id = unsafe {
+            c.prepare.unwrap()(
+                a.p,
+                c"bad".as_ptr(),
+                vals.as_ptr(),
+                vals.len() as u32,
+                core::ptr::null(),
+                core::ptr::null(),
+                msg.as_mut_ptr(),
+                msg.len() as u32,
+            )
+        };
+        assert_eq!(id, oscairn_clap_sys::clap_sys::id::CLAP_INVALID_ID, "must reject {bad}");
+    }
+}

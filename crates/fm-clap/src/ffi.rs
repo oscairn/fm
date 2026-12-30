@@ -1043,7 +1043,11 @@ unsafe extern "C" fn contexts_prepare(
                 true
             }
             _ if v.id == MODEL_ID && whole && (0.0..f64::from(model_count)).contains(&v.value) => true,
-            Ok(id) => whole && sound.set(id, v.value as i16).is_ok(),
+            Ok(id) => {
+                whole
+                    && (f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&v.value)
+                    && sound.set(id, v.value as i16).is_ok()
+            }
             Err(_) => false,
         };
         if !ok {

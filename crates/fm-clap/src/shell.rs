@@ -98,11 +98,10 @@ impl Slot {
 }
 
 /// Wait-free triple buffer carrying a newly loaded [`Model`] from the main thread to the audio
-/// thread without locking or allocating.
+/// thread without locking or allocating. The ready/dirty state lives on [`Plugin::model_ready`] so
+/// the audio thread checks a single inline atomic without chasing the `Box`.
 struct ModelSwap {
     buf: [UnsafeCell<Model>; 3],
-    /// Bits 0..2: slot index; bit 7 (`0x80`): dirty flag (main thread published a newer model).
-    ready: AtomicU8,
 }
 
 impl ModelSwap {
@@ -113,12 +112,7 @@ impl ModelSwap {
                 UnsafeCell::new(Model::neutral()),
                 UnsafeCell::new(Model::neutral()),
             ],
-            ready: AtomicU8::new(1),
         }
-    }
-
-    fn clear_dirty(&self) {
-        self.ready.fetch_and(0x03, AcqRel);
     }
 }
 
@@ -274,9 +268,9 @@ pub struct Plugin {
     pub active: AtomicBool,
     loading: AtomicBool,
     in_audio: AtomicBool,
-    /// Set by the main thread when `model_swap` holds a new model; avoids touching `model_swap`
-    /// on the audio thread's hot path when no model switch is pending.
-    model_dirty: AtomicBool,
+    /// Triple-buffer ready slot (bits 0..2) and dirty flag (bit 7, `0x80`) for [`ModelSwap`].
+    /// Inline on `Plugin` so the audio thread's hot path avoids chasing `model_swap` when idle.
+    model_ready: AtomicU8,
     main: UnsafeCell<Main>,
     audio: UnsafeCell<Audio>,
     /// Loaded model index and listed model count (readable from either thread).
@@ -325,7 +319,7 @@ impl Plugin {
             active: AtomicBool::new(false),
             loading: AtomicBool::new(false),
             in_audio: AtomicBool::new(false),
-            model_dirty: AtomicBool::new(false),
+            model_ready: AtomicU8::new(1),
             main: UnsafeCell::new(Main {
                 prepared: core::array::from_fn(|i| i == 0),
                 names: core::array::from_fn(|i| if i == 0 { "Default".into() } else { String::new() }),
@@ -445,8 +439,7 @@ impl Plugin {
         (m.rate, m.max_frames) = (rate, max_frames);
         let prepared = m.prepared;
         let model_data = m.model_data;
-        self.model_swap.clear_dirty();
-        self.model_dirty.store(false, Release);
+        self.model_ready.fetch_and(0x03, AcqRel);
         let slfo_external = self.param_target_space().is_some();
         self.exclusive(|a| {
             a.engine = Engine::new(rate);
@@ -556,26 +549,22 @@ impl Plugin {
         if let Some(cell) = self.model_swap.buf.get(m.model_write_slot) {
             // SAFETY: `m.model_write_slot` is exclusively owned by the main thread.
             unsafe { *cell.get() = model };
-            let prev = self.model_swap.ready.swap((m.model_write_slot as u8) | 0x80, AcqRel);
+            let prev = self.model_ready.swap((m.model_write_slot as u8) | 0x80, AcqRel);
             m.model_write_slot = usize::from(prev & 0x03);
-            self.model_dirty.store(true, Release);
         }
     }
 
     /// Audio thread: take any model published by the main thread before processing the block.
     fn take_model(&self, a: &mut Audio) {
-        if !self.model_dirty.load(Acquire) {
+        if self.model_ready.load(Acquire) & 0x80 == 0 {
             return;
         }
-        self.model_dirty.store(false, Relaxed);
-        if self.model_swap.ready.load(Acquire) & 0x80 != 0 {
-            let prev = self.model_swap.ready.swap(a.model_read_slot, AcqRel);
-            a.model_read_slot = prev & 0x03;
-            if let Some(cell) = self.model_swap.buf.get(usize::from(a.model_read_slot)) {
-                // SAFETY: `a.model_read_slot` is exclusively owned by the audio thread.
-                let m = unsafe { *cell.get() };
-                a.engine.set_model(m);
-            }
+        let prev = self.model_ready.swap(a.model_read_slot, AcqRel);
+        a.model_read_slot = prev & 0x03;
+        if let Some(cell) = self.model_swap.buf.get(usize::from(a.model_read_slot)) {
+            // SAFETY: `a.model_read_slot` is exclusively owned by the audio thread.
+            let m = unsafe { *cell.get() };
+            a.engine.set_model(m);
         }
     }
 
@@ -616,8 +605,7 @@ impl Plugin {
         if self.active.load(Relaxed) {
             self.publish_model(lm.model);
         } else {
-            self.model_swap.clear_dirty();
-            self.model_dirty.store(false, Release);
+            self.model_ready.fetch_and(0x03, AcqRel);
             self.exclusive(|a| a.engine.set_model(lm.model));
         }
         self.rescan(CLAP_PARAM_RESCAN_VALUES);
@@ -865,8 +853,7 @@ impl Plugin {
         m.active_item = target_item;
         m.model_data = target_model;
         self.model_index.store(target_idx as u32, Relaxed);
-        self.model_swap.clear_dirty();
-        self.model_dirty.store(false, Release);
+        self.model_ready.fetch_and(0x03, AcqRel);
         self.exclusive(|a| {
             // queued selections are dropped with their pins (the slots' counts are set below)
             self.tail.store(self.head.load(Acquire), Release);
@@ -1228,6 +1215,9 @@ impl Plugin {
                 }
             }
         } else if kind == CLAP_NOTE_EXPRESSION_VOLUME {
+            if !value.is_finite() {
+                return;
+            }
             let gain = value as f32;
             for (i, n) in notes.matching(id, channel, key) {
                 events.push(frame, n.slot, Kind::Volume { id: i, gain });
