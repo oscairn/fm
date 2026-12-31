@@ -17,10 +17,10 @@ mod case;
 use case::{case_text, shared_text};
 use fm_clap::clap_entry;
 use oscairn_clap_sys::clap_sys::{
-    audio_buffer::clap_audio_buffer, events::*, ext::audio_ports_activation::*, ext::state::*,
-    factory::plugin_factory::*, host::clap_host, plugin::clap_plugin, process::*, stream::clap_istream,
-    version::CLAP_VERSION,
+    audio_buffer::clap_audio_buffer, events::*, ext::state::*, factory::plugin_factory::*, host::clap_host,
+    plugin::clap_plugin, process::*, stream::clap_istream, version::CLAP_VERSION,
 };
+use oscairn_clap_sys::{ids, oscairn_plugin_sound_snapshots};
 use std::ffi::{c_char, c_void};
 
 #[derive(Clone, Copy)]
@@ -117,17 +117,19 @@ fn run(voices: usize, blocks: usize, case: &str, time: bool) -> f64 {
     for s in 0..if shared { 0 } else { sounds } {
         state += &format!("sound {s} bus 0 case\n{}end\n", case_text(12, 8, "sine"));
     }
-    let p = unsafe {
+    let (p, set_ctx) = unsafe {
         let f = clap_entry.get_factory.expect("entry")(CLAP_PLUGIN_FACTORY_ID.as_ptr()).cast::<clap_plugin_factory>();
         let p = (*f).create_plugin.expect("factory")(f, &host, fm_clap::PLUGIN_ID.as_ptr());
         assert!((*p).init.expect("init")(p) && (*p).activate.expect("activate")(p, 48000.0, 1, 4096));
-        if shared {
-            let a = (*p).get_extension.expect("ext")(p, CLAP_EXT_AUDIO_PORTS_ACTIVATION.as_ptr())
-                .cast::<clap_plugin_audio_ports_activation>();
-            for k in 1..=5 {
-                assert!((*a).set_active.expect("set_active")(p, false, k, true, 32));
-            }
-        }
+        let set_ctx = if shared {
+            let s = (*p).get_extension.expect("ext")(p, ids::OSCAIRN_EXT_SOUND_SNAPSHOTS.as_ptr())
+                .cast::<oscairn_plugin_sound_snapshots>();
+            assert!(!s.is_null());
+            assert!((*s).context_bus_count.expect("context_bus_count")(p) >= 5);
+            (*s).context_outputs
+        } else {
+            None
+        };
         let st = (*p).get_extension.expect("ext")(p, CLAP_EXT_STATE.as_ptr()).cast::<clap_plugin_state>();
         let mut ctx = (state.into_bytes(), 0usize);
         let s = clap_istream {
@@ -136,7 +138,7 @@ fn run(voices: usize, blocks: usize, case: &str, time: bool) -> f64 {
         };
         assert!((*st).load.expect("load")(p, &s));
         assert!((*p).start_processing.expect("start")(p));
-        p
+        (p, set_ctx)
     };
     let mut bufs = vec![[[0.0f32; fm_core::engine::BLOCK]; 2]; 9];
     let mut ptrs: Vec<[*mut f32; 2]> = bufs.iter_mut().map(|[l, r]| [l.as_mut_ptr(), r.as_mut_ptr()]).collect();
@@ -197,10 +199,13 @@ fn run(voices: usize, blocks: usize, case: &str, time: bool) -> f64 {
             audio_inputs: std::ptr::null(),
             audio_outputs: outs.as_ptr().cast_mut(),
             audio_inputs_count: 0,
-            audio_outputs_count: 9,
+            audio_outputs_count: 1,
             in_events: &input,
             out_events: &output,
         };
+        if let Some(f) = set_ctx {
+            unsafe { f(p, outs[1..].as_ptr(), 5) };
+        }
         // the first block starts the notes and is not counted
         if b == 0 {
             unsafe { (*p).process.expect("process")(p, &pr) };
