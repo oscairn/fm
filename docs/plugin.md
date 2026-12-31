@@ -17,13 +17,13 @@ the shell has one set of CLAP types and no casts. No framework: the shell is the
 
 | Extension | What |
 |---|---|
-| `clap.audio-ports` | no input; nine stereo outputs, ids 0 (main) and 1-8 (bus n) |
-| `clap.audio-ports-activation` (and its draft-2 id) | active while processing; a bus plays only once activated, else its sounds play on main; main always plays |
+| `clap.audio-ports` | no input; one stereo output, id 0 (main) |
+| `clap.audio-ports-activation` (and its draft-2 id) | active while processing; main (id 0) always plays |
 | `clap.note-ports` | one input, CLAP notes (preferred) and MIDI |
 | `clap.params` | every sound parameter and the output bus (below) |
 | `clap.state` | the whole instance (below) |
 | `oscairn.sound-contexts/draft-5` | 8 sounds; `prepare` from the sound text form and parameter values; `select`, `discard`, `get`; its `state` is the same text as `clap.state`; no `prepare_preset` |
-| `oscairn.sound-snapshots/draft-4` | `prepare` (all or none), `ring_out` and `choke_retiring`, `save_sound` and `sound_values` |
+| `oscairn.sound-snapshots/draft-5` (and draft-4) | `prepare` (all or none), `ring_out` and `choke_retiring`, `save_sound` and `sound_values`, `context_bus_count` (8) and `context_outputs` (stereo shared context output buses 1-8; a sound with output bus `n` routes to `buffers[n - 1]` when provided, else main) |
 | `oscairn.voice-budget/draft-2` (and draft-1, the same table) | limits applied, voices given up in the extension's order, cost and notes reported, each sound's least important voices listed (`importance`); `honors_volume` false |
 | `oscairn.memory/draft` | the instance's bytes (one allocation; the tables are shared read-only data) |
 | `oscairn.ui/draft-6` (and drafts 5 and 4) | `param_hint` for every parameter: the output bus has the output-bus role; the algorithm, feedback and each operator's level, ratio (coarse), fine, detune, frequency mode, four-stage envelope (levels 1-4, times 1-4) and key scaling are one FM operator view (view 1, the index the operator's number); `algorithm` gives each of the 88 routings; no tabs, seconds or icons |
@@ -100,9 +100,10 @@ Slot 0 is "Default", selected by every channel at first, never discarded. `prepa
 on the main thread from the text form (`fm-sound/1 ...`) and parameter values, into a free slot's
 buffer; the audio thread installs it when it applies its first selection. Selections and
 `choke_retiring` are queued (32) and applied at the start of the next `process`, before its events;
-the bus value the host then sends on the part's channel lands the sound on its port. A sound
-selected by no channel plays its main output into the ring-out buffer when one was given for that
-block (`ring_out`); after `choke_retiring` its notes fade (3 ms) into the second pair.
+the bus value the host then sends on the part's channel lands the sound on its shared context
+output bus when provided via `context_outputs` (else main). A sound selected by no channel plays its
+main output into the ring-out buffer when one was given for that block (`ring_out`); after
+`choke_retiring` its notes fade (3 ms) into the second pair.
 
 ## State
 
