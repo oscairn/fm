@@ -252,11 +252,12 @@ struct Inst {
     _host: Box<clap_host>,
     wakes: Box<AtomicU32>,
     steady: i64,
-    /// Every port's output so far, left and right.
+    /// Every bus's output so far (0 main, 1..=8 context buses), left and right.
     out: Vec<[Vec<f32>; 2]>,
     status: clap_process_status,
     log: Log,
-    ports: u16,
+    /// Number of stereo context output buses passed via `context_outputs` before each `process()`.
+    context_buses: u32,
     /// The tempo the transport gives (none: no transport).
     tempo: Option<f64>,
 }
@@ -300,7 +301,7 @@ impl Inst {
             out: vec![[vec![], vec![]]; PORTS],
             status: 0,
             log: Log::default(),
-            ports: 1,
+            context_buses: 0,
             tempo: None,
         }
     }
@@ -377,10 +378,16 @@ impl Inst {
             audio_inputs: core::ptr::null(),
             audio_outputs: audio_out.as_ptr().cast_mut(),
             audio_inputs_count: 0,
-            audio_outputs_count: PORTS as u32,
+            audio_outputs_count: 1,
             in_events: &input,
             out_events: &output,
         };
+        if self.context_buses > 0 {
+            let s = self.snapshots();
+            audio(|| unsafe {
+                s.context_outputs.unwrap()(self.p, audio_out[1..].as_ptr(), self.context_buses);
+            });
+        }
         self.status = audio(|| unsafe { (*self.p).process.unwrap()(self.p, &pr) });
         // the host reads its report after every block
         let b = self.budget();
@@ -398,14 +405,8 @@ impl Inst {
         self.status
     }
 
-    fn set_port(&mut self, i: u32, on: bool) {
-        let a: &clap_plugin_audio_ports_activation = self.ext(CLAP_EXT_AUDIO_PORTS_ACTIVATION);
-        assert!(audio(|| unsafe { a.set_active.unwrap()(self.p, false, i, on, 32) }));
-        self.ports = if on {
-            self.ports | 1 << i
-        } else {
-            self.ports & !(1 << i)
-        };
+    fn set_context_buses(&mut self, count: u32) {
+        self.context_buses = count;
     }
 
     fn prepare(&self, name: &CStr, patch: &CStr) -> u32 {
@@ -496,17 +497,19 @@ fn descriptor_and_every_required_callback() {
     let ports: &clap_plugin_audio_ports = a.ext(CLAP_EXT_AUDIO_PORTS);
     assert!(ports.count.is_some() && ports.get.is_some());
     let (n_in, n_out) = unsafe { (ports.count.unwrap()(a.p, true), ports.count.unwrap()(a.p, false)) };
-    assert_eq!((n_in, n_out), (0, 9));
+    assert_eq!((n_in, n_out), (0, 1));
     let mut info: clap_audio_port_info = unsafe { core::mem::zeroed() };
-    for i in 0..9 {
-        assert!(unsafe { ports.get.unwrap()(a.p, i, false, &mut info) });
-        assert_eq!(
-            (info.id, info.channel_count, info.flags == CLAP_AUDIO_PORT_IS_MAIN),
-            (i, 2, i == 0)
-        );
-    }
+    assert!(unsafe { ports.get.unwrap()(a.p, 0, false, &mut info) });
+    assert_eq!(
+        (info.id, info.channel_count, info.flags == CLAP_AUDIO_PORT_IS_MAIN),
+        (0, 2, true)
+    );
+    assert_eq!(unsafe { CStr::from_ptr(info.name.as_ptr()) }, c"Main");
+    assert!(!unsafe { ports.get.unwrap()(a.p, 1, false, &mut info) });
     let act: &clap_plugin_audio_ports_activation = a.ext(CLAP_EXT_AUDIO_PORTS_ACTIVATION);
     assert!(act.can_activate_while_processing.is_some() && act.set_active.is_some());
+    assert!(audio(|| unsafe { act.set_active.unwrap()(a.p, false, 0, true, 32) }));
+    assert!(!audio(|| unsafe { act.set_active.unwrap()(a.p, false, 1, true, 32) }));
     let notes: &clap_plugin_note_ports = a.ext(CLAP_EXT_NOTE_PORTS);
     assert_eq!(
         unsafe { (notes.count.unwrap()(a.p, true), notes.count.unwrap()(a.p, false)) },
@@ -547,6 +550,10 @@ fn descriptor_and_every_required_callback() {
     let s = a.snapshots();
     assert!(s.prepare.is_some() && s.ring_out.is_some() && s.choke_retiring.is_some());
     assert!(s.save_sound.is_some() && s.sound_values.is_some());
+    assert!(s.context_bus_count.is_some() && s.context_outputs.is_some());
+    assert_eq!(audio(|| unsafe { s.context_bus_count.unwrap()(a.p) }), 8);
+    let s4: &oscairn_plugin_sound_snapshots = a.ext(ids::OSCAIRN_EXT_SOUND_SNAPSHOTS_DRAFT_4);
+    assert!(core::ptr::eq(s, s4));
     let b = a.budget();
     assert!(b.honors_volume.is_some() && b.set_limits.is_some() && b.active_voices.is_some() && b.notes.is_some());
     let m: &oscairn_plugin_memory = a.ext(ids::OSCAIRN_EXT_MEMORY);
@@ -668,8 +675,7 @@ fn shared_sounds_play_on_their_own_bus_ports() {
     let y = a.prepare(c"y", c"fm-sound/1\nalgorithm=1\nop1.level=99 op1.coarse=2\n");
     let c = a.contexts();
     assert!(unsafe { c.select.unwrap()(a.p, x, 1) && c.select.unwrap()(a.p, y, 2) });
-    a.set_port(1, true);
-    a.set_port(2, true);
+    a.set_context_buses(2);
     // the host's one channel-addressed bus value for each, in the first block after the selects
     a.block(
         BLOCK,
@@ -687,9 +693,9 @@ fn shared_sounds_play_on_their_own_bus_ports() {
     assert_eq!((peak(&a.out[0][0]), peak(&a.out[0][1])), (0.0, 0.0), "main is silent");
     assert!(
         a.out[3..].iter().all(|p| p[0].iter().all(|&v| v == 123.0)),
-        "other ports untouched"
+        "other buses untouched"
     );
-    // each bus is its sound alone: x's port as an instance playing x on main
+    // each bus is its sound alone: x's bus as an instance playing x on main
     let mut b = Inst::new();
     let text = format!(
         "fm-state 1\nselected{}\nsound 0 bus 0 Default\n{}end\n",
@@ -705,10 +711,28 @@ fn shared_sounds_play_on_their_own_bus_ports() {
         .iter()
         .zip(&b.out[0][0])
         .all(|(p, q)| p.to_bits() == q.to_bits()));
-    // a deactivated port's sound plays on main
-    a.set_port(2, false);
+    // bus > count falls back cleanly to main while bus <= count keeps routing to its context buffer
+    a.set_context_buses(1);
     a.block(BLOCK, vec![]);
-    assert!(peak(&a.out[0][0][9 * BLOCK..]) > 0.0);
+    assert!(peak(&a.out[0][0][9 * BLOCK..]) > 0.0, "bus 2 fell back to main");
+    assert!(peak(&a.out[1][0][9 * BLOCK..]) > 0.0, "bus 1 still plays on bus 1");
+    assert!(
+        a.out[2][0][9 * BLOCK..].iter().all(|&v| v == 123.0),
+        "bus 2 buffer untouched when count == 1"
+    );
+    // context_outputs is cleared after process(): omitting it on the next block falls back to main
+    a.set_context_buses(0);
+    a.block(BLOCK, vec![]);
+    assert!(peak(&a.out[0][0][10 * BLOCK..]) > 0.0, "both fell back to main");
+    assert!(
+        a.out[1][0][10 * BLOCK..].iter().all(|&v| v == 123.0),
+        "bus 1 buffer untouched without context_outputs"
+    );
+    // explicit (null, 0) also falls back cleanly to main
+    let s = a.snapshots();
+    audio(|| unsafe { s.context_outputs.unwrap()(a.p, core::ptr::null(), 0) });
+    a.block(BLOCK, vec![]);
+    assert!(peak(&a.out[0][0][11 * BLOCK..]) > 0.0, "(null, 0) fell back to main");
     let mut info = oscairn_sound_context_info {
         id: 0,
         name: [0; 64],
@@ -733,8 +757,7 @@ fn controllers_reach_their_channels_sound_only() {
         let y = a.prepare(c"y", c"fm-sound/1\nalgorithm=1\nop1.level=99 op1.coarse=2\n");
         let c = a.contexts();
         assert!(unsafe { c.select.unwrap()(a.p, x, 1) && c.select.unwrap()(a.p, y, 2) });
-        a.set_port(1, true);
-        a.set_port(2, true);
+        a.set_context_buses(2);
         let first = vec![
             param(0, BUS_ID, 1, 1.0),
             param(0, BUS_ID, 2, 2.0),
@@ -1636,5 +1659,115 @@ fn contexts_prepare_rejects_huge_out_of_i16_values() {
             )
         };
         assert_eq!(id, oscairn_clap_sys::clap_sys::id::CLAP_INVALID_ID, "must reject {bad}");
+    }
+}
+
+#[test]
+fn draft5_context_outputs_all_buses_and_safety() {
+    let mut a = Inst::new();
+    let s = a.snapshots();
+    assert_eq!(audio(|| unsafe { s.context_bus_count.unwrap()(a.p) }), 8);
+    let x = a.prepare(c"x", LEAD);
+    let c = a.contexts();
+    assert!(unsafe { c.select.unwrap()(a.p, x, 0) });
+    // Every bus 1..=8 routes to context_outputs[bus - 1] when provided, and falls back to Main otherwise.
+    for bus in 1..=8u32 {
+        a.set_context_buses(8);
+        let start = a.out[0][0].len();
+        a.block(
+            BLOCK,
+            vec![param(0, BUS_ID, 0, f64::from(bus)), on(0, 0, 60, bus as i32)],
+        );
+        a.block(BLOCK, vec![]);
+        let end = a.out[0][0].len();
+        assert!(
+            peak(&a.out[bus as usize][0][start..end]) > 0.01,
+            "bus {bus} routed to context_outputs[{}]",
+            bus - 1
+        );
+        assert_eq!(
+            peak(&a.out[0][0][start..end]),
+            0.0,
+            "main silent when bus {bus} routed to context_outputs"
+        );
+        // Without context_outputs (null, 0), falls back to Main.
+        a.set_context_buses(0);
+        let start_fb = a.out[0][0].len();
+        audio(|| unsafe { s.context_outputs.unwrap()(a.p, core::ptr::null(), 8) });
+        a.block(BLOCK, vec![]);
+        let end_fb = a.out[0][0].len();
+        assert!(
+            peak(&a.out[0][0][start_fb..end_fb]) > 0.01,
+            "bus {bus} fell back to main on (null, 8)"
+        );
+        a.block(BLOCK, vec![off(0, 0, 60, bus as i32)]);
+    }
+    // Invalid context_outputs entries (null data32, channel_count < 2, aliased L==R) fall back cleanly to Main.
+    let mut main_l = vec![0.0f32; BLOCK];
+    let mut main_r = vec![0.0f32; BLOCK];
+    let mut main_ptrs = [main_l.as_mut_ptr(), main_r.as_mut_ptr()];
+    let mut main_buf = clap_audio_buffer {
+        data32: main_ptrs.as_mut_ptr(),
+        data64: core::ptr::null_mut(),
+        channel_count: 2,
+        latency: 0,
+        constant_mask: 0,
+    };
+    let mut alias_buf = vec![123.0f32; BLOCK];
+    let mut alias_ptrs = [alias_buf.as_mut_ptr(), alias_buf.as_mut_ptr()];
+    let bad_ctx = [
+        clap_audio_buffer {
+            data32: core::ptr::null_mut(),
+            data64: core::ptr::null_mut(),
+            channel_count: 2,
+            latency: 0,
+            constant_mask: 0,
+        },
+        clap_audio_buffer {
+            data32: alias_ptrs.as_mut_ptr(),
+            data64: core::ptr::null_mut(),
+            channel_count: 1,
+            latency: 0,
+            constant_mask: 0,
+        },
+        clap_audio_buffer {
+            data32: alias_ptrs.as_mut_ptr(),
+            data64: core::ptr::null_mut(),
+            channel_count: 2,
+            latency: 0,
+            constant_mask: 0,
+        },
+    ];
+    for bus in 1..=3u32 {
+        main_l.fill(0.0);
+        main_r.fill(0.0);
+        let mut events = vec![param(0, BUS_ID, 0, f64::from(bus)), on(0, 0, 60, 100 + bus as i32)];
+        let input = clap_input_events {
+            ctx: (&mut events as *mut Vec<Ev>).cast(),
+            size: Some(in_size),
+            get: Some(in_get),
+        };
+        let output = clap_output_events {
+            ctx: (&mut a.log as *mut Log).cast(),
+            try_push: Some(out_push),
+        };
+        let pr = clap_process {
+            steady_time: a.steady,
+            frames_count: BLOCK as u32,
+            transport: core::ptr::null(),
+            audio_inputs: core::ptr::null(),
+            audio_outputs: &mut main_buf,
+            audio_inputs_count: 0,
+            audio_outputs_count: 1,
+            in_events: &input,
+            out_events: &output,
+        };
+        audio(|| unsafe {
+            s.context_outputs.unwrap()(a.p, bad_ctx.as_ptr(), bad_ctx.len() as u32);
+            (*a.p).process.unwrap()(a.p, &pr);
+        });
+        a.steady += BLOCK as i64;
+        assert!(peak(&main_l) > 0.01, "invalid context buffer {bus} fell back to main");
+        assert!(alias_buf.iter().all(|&v| v == 123.0), "invalid buffer untouched");
     }
 }

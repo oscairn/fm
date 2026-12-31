@@ -9,12 +9,13 @@ use crate::ffi::{Out, Ports};
 use crate::model::{self, Listed, LoadedModel};
 use crate::state::{Saved, State};
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU16, AtomicU32, AtomicU8, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicI16, AtomicPtr, AtomicU32, AtomicU8, Ordering::*};
 use fm_core::engine::{Engine, Event, Kind, Limits, NoteEnd, Prepared, BLOCK, PRESSURE, SOUNDS};
 use fm_core::model::Model;
 use fm_core::params::{index_of, COUNT, PARAMS};
 use fm_core::simd::Native;
 use fm_core::sound::Sound;
+use oscairn_clap_sys::clap_sys::audio_buffer::clap_audio_buffer;
 use oscairn_clap_sys::clap_sys::events::*;
 use oscairn_clap_sys::clap_sys::ext::log::{clap_host_log, clap_log_severity, CLAP_LOG_WARNING};
 use oscairn_clap_sys::clap_sys::ext::params::{clap_host_params, clap_param_rescan_flags, CLAP_PARAM_RESCAN_VALUES};
@@ -27,8 +28,11 @@ use oscairn_clap_sys::{
 use std::ffi::CString;
 use std::path::PathBuf;
 
-/// Stereo output ports: 0 main, n the bus of sounds whose output bus is n.
-pub const PORTS: usize = 9;
+/// Stereo shared context output buses (1..=8) provided via `oscairn.sound-snapshots/draft-5`.
+pub const CONTEXT_BUSES: u32 = 8;
+/// Stereo output buses: 0 main (the single CLAP audio output port), 1..=8 shared context output
+/// buses.
+pub const PORTS: usize = 1 + CONTEXT_BUSES as usize;
 /// The engine's output pairs: the ports, then a retiring sound's ring-out pair and the pair a
 /// second change's older tail fades out in.
 const OUTS: usize = PORTS + 2;
@@ -263,8 +267,9 @@ pub struct Plugin {
     tail: AtomicU32,
     /// Each channel's sound, for the main thread's readers.
     selected: [AtomicU8; 16],
-    /// Output ports the host activated, a bit each (main always plays).
-    pub ports: AtomicU16,
+    /// Shared context output buffers passed by `context_outputs` for the next `process()` call.
+    pub context_outputs: AtomicPtr<clap_audio_buffer>,
+    pub context_outputs_count: AtomicU32,
     pub active: AtomicBool,
     loading: AtomicBool,
     in_audio: AtomicBool,
@@ -315,7 +320,8 @@ impl Plugin {
             head: AtomicU32::new(0),
             tail: AtomicU32::new(0),
             selected: core::array::from_fn(|_| AtomicU8::new(0)),
-            ports: AtomicU16::new(1),
+            context_outputs: AtomicPtr::new(core::ptr::null_mut()),
+            context_outputs_count: AtomicU32::new(0),
             active: AtomicBool::new(false),
             loading: AtomicBool::new(false),
             in_audio: AtomicBool::new(false),
