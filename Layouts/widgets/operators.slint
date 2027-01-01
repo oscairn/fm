@@ -15,6 +15,9 @@ component DragCell {
     callback release();
     property <float> v0;
     property <bool> dragging;
+    pure function drag-delta(dx: length, dy: length) -> length {
+        return abs(dx) >= abs(dy) ? dx : -dy;
+    }
     Text {
         width: 100%; height: 100%;
         color: Theme.ink; font-size: Theme.small;
@@ -24,7 +27,7 @@ component DragCell {
     TouchArea {
         width: 100%; height: 100%;
         pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                 root.v0 = root.value;
                 root.dragging = true;
                 root.press();
@@ -36,8 +39,8 @@ component DragCell {
             }
         }
         moved => {
-            if (root.dragging) {
-                root.drag(max(0, min(1, root.v0 + ((self.mouse-x - self.pressed-x) - (self.mouse-y - self.pressed-y)) / 120px)));
+            if (self.pressed && root.dragging) {
+                root.drag(max(0, min(1, root.v0 + root.drag-delta(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y) / 120px)));
             }
         }
     }
@@ -68,7 +71,7 @@ export component Operators inherits OscairnWidget {
     adjust(stop, delta) => {
         root.choose(stop);
         root.begin(stop * 5 + root.armed);
-        root.set(stop * 5 + root.armed, max(0, min(1, root.values[stop * 5 + root.armed] + delta * (root.steps[stop * 5 + root.armed] > 0 ? 1 / root.steps[stop * 5 + root.armed] : 0.01))));
+        root.set(stop * 5 + root.armed, max(0, min(1, root.values[stop * 5 + root.armed] + delta * (root.steps[stop * 5 + root.armed] > 0 ? 1 / max(1, root.steps[stop * 5 + root.armed] - 1) : 0.01))));
         root.end(stop * 5 + root.armed);
     }
     activate(stop) => {
@@ -95,7 +98,7 @@ export component Operators inherits OscairnWidget {
             Text { width: 100%; height: 100%; color: Theme.operators[n]; font-size: Theme.small; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; text: n + 1; }
             TouchArea {
                 width: 100%; height: 100%;
-                pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.choose(n); } }
+                pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.choose(n); } }
             }
         }
         // Level column: click or horizontal drag immediately sets operator level.
@@ -107,7 +110,7 @@ export component Operators inherits OscairnWidget {
                 width: 100%; height: 100%;
                 property <bool> dragging;
                 pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down) {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                         root.choose(n);
                         root.armed = 0;
                         self.dragging = true;
@@ -121,7 +124,7 @@ export component Operators inherits OscairnWidget {
                     }
                 }
                 moved => {
-                    if (self.dragging) {
+                    if (self.pressed && self.dragging) {
                         root.set(n * 5, max(0, min(1, (self.mouse-x - 2px) / max(1px, self.width - 4px))));
                     }
                 }
@@ -149,7 +152,7 @@ export component Operators inherits OscairnWidget {
             TouchArea {
                 width: 100%; height: 100%;
                 pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down) {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                         root.choose(n);
                         root.armed = 3;
                         root.begin(n * 5 + 3);

@@ -14,8 +14,8 @@
  },
  "pages": [
   {
-   "id": "operators",
-   "title": "Operators",
+   "id": "envelopes",
+   "title": "Envelopes & Stages",
    "elements": [
     {
      "element": "selection",
@@ -266,146 +266,7 @@
      "place": {
       "x": 0,
       "y": 0,
-      "w": 13,
-      "h": 4
-     }
-    },
-    {
-     "element": "widget",
-     "source": "widgets/operators.slint",
-     "component": "Operators",
-     "api": 1,
-     "selection": "operator",
-     "parameters": [
-      {
-       "id": 1064
-      },
-      {
-       "id": 1042
-      },
-      {
-       "id": 1043
-      },
-      {
-       "id": 1041
-      },
-      {
-       "id": 1044
-      },
-      {
-       "id": 1164
-      },
-      {
-       "id": 1142
-      },
-      {
-       "id": 1143
-      },
-      {
-       "id": 1141
-      },
-      {
-       "id": 1144
-      },
-      {
-       "id": 1264
-      },
-      {
-       "id": 1242
-      },
-      {
-       "id": 1243
-      },
-      {
-       "id": 1241
-      },
-      {
-       "id": 1244
-      },
-      {
-       "id": 1364
-      },
-      {
-       "id": 1342
-      },
-      {
-       "id": 1343
-      },
-      {
-       "id": 1341
-      },
-      {
-       "id": 1344
-      },
-      {
-       "id": 1464
-      },
-      {
-       "id": 1442
-      },
-      {
-       "id": 1443
-      },
-      {
-       "id": 1441
-      },
-      {
-       "id": 1444
-      },
-      {
-       "id": 1564
-      },
-      {
-       "id": 1542
-      },
-      {
-       "id": 1543
-      },
-      {
-       "id": 1541
-      },
-      {
-       "id": 1544
-      },
-      {
-       "id": 1664
-      },
-      {
-       "id": 1642
-      },
-      {
-       "id": 1643
-      },
-      {
-       "id": 1641
-      },
-      {
-       "id": 1644
-      },
-      {
-       "id": 1764
-      },
-      {
-       "id": 1742
-      },
-      {
-       "id": 1743
-      },
-      {
-       "id": 1741
-      },
-      {
-       "id": 1744
-      }
-     ],
-     "fallback": {
-      "element": "label",
-      "text": "Operator levels, ratios and detune: see the plugin's parameter list"
-     },
-     "place": {
-      "x": 13,
-      "y": 0,
-      "w": 11,
+      "w": 24,
       "h": 4
      }
     },
@@ -616,8 +477,195 @@
      "place": {
       "x": 0,
       "y": 4,
-      "w": 9,
+      "w": 24,
       "h": 3
+     }
+    }
+   ]
+  },
+  {
+   "id": "operators",
+   "title": "Operators",
+   "elements": [
+    {
+     "element": "selection",
+     "id": "operator",
+     "count": 8,
+     "label": "Operator",
+     "place": {
+      "x": 0,
+      "y": 6,
+      "w": 1,
+      "h": 1
+     },
+     "visible": {
+      "parameter": {
+       "id": 30
+      },
+      "value": -1
+     }
+    },
+    {
+     "element": "widget",
+     "source": "widgets/operators.slint",
+     "component": "Operators",
+     "api": 1,
+     "selection": "operator",
+     "parameters": [
+      {
+       "id": 1064
+      },
+      {
+       "id": 1042
+      },
+      {
+       "id": 1043
+      },
+      {
+       "id": 1041
+      },
+      {
+       "id": 1044
+      },
+      {
+       "id": 1164
+      },
+      {
+       "id": 1142
+      },
+      {
+       "id": 1143
+      },
+      {
+       "id": 1141
+      },
+      {
+       "id": 1144
+      },
+      {
+       "id": 1264
+      },
+      {
+       "id": 1242
+      },
+      {
+       "id": 1243
+      },
+      {
+       "id": 1241
+      },
+      {
+       "id": 1244
+      },
+      {
+       "id": 1364
+      },
+      {
+       "id": 1342
+      },
+      {
+       "id": 1343
+      },
+      {
+       "id": 1341
+      },
+      {
+       "id": 1344
+      },
+      {
+       "id": 1464
+      },
+      {
+       "id": 1442
+      },
+      {
+       "id": 1443
+      },
+      {
+       "id": 1441
+      },
+      {
+       "id": 1444
+      },
+      {
+       "id": 1564
+      },
+      {
+       "id": 1542
+      },
+      {
+       "id": 1543
+      },
+      {
+       "id": 1541
+      },
+      {
+       "id": 1544
+      },
+      {
+       "id": 1664
+      },
+      {
+       "id": 1642
+      },
+      {
+       "id": 1643
+      },
+      {
+       "id": 1641
+      },
+      {
+       "id": 1644
+      },
+      {
+       "id": 1764
+      },
+      {
+       "id": 1742
+      },
+      {
+       "id": 1743
+      },
+      {
+       "id": 1741
+      },
+      {
+       "id": 1744
+      }
+     ],
+     "fallback": {
+      "element": "label",
+      "text": "Operator levels, ratios and detune: see the plugin's parameter list"
+     },
+     "place": {
+      "x": 0,
+      "y": 0,
+      "w": 24,
+      "h": 7
+     }
+    }
+   ]
+  },
+  {
+   "id": "scaling_algo",
+   "title": "Scaling & Algorithm",
+   "elements": [
+    {
+     "element": "selection",
+     "id": "operator",
+     "count": 8,
+     "label": "Operator",
+     "place": {
+      "x": 0,
+      "y": 6,
+      "w": 1,
+      "h": 1
+     },
+     "visible": {
+      "parameter": {
+       "id": 30
+      },
+      "value": -1
      }
     },
     {
@@ -825,9 +873,9 @@
       "text": "Key scaling and velocity: see the plugin's parameter list"
      },
      "place": {
-      "x": 9,
-      "y": 4,
-      "w": 8,
+      "x": 0,
+      "y": 0,
+      "w": 24,
       "h": 3
      }
     },
@@ -852,10 +900,10 @@
       }
      },
      "place": {
-      "x": 17,
-      "y": 4,
-      "w": 7,
-      "h": 3
+      "x": 0,
+      "y": 3,
+      "w": 24,
+      "h": 4
      }
     }
    ]
