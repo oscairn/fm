@@ -83,8 +83,41 @@ fn parameters_md_matches_the_parameter_list() {
     );
     assert_eq!(mode, "full", "Layouts/fm.json: screen mode");
     assert_eq!(compact.2, "compact", "Layouts/fm-compact.json: screen mode");
-    assert_eq!(pages, compact.3, "the two layout files do not have the same pages");
-    assert_eq!(ids, compact.4, "the two layout files put parameters on different pages");
+    // Compact splits the desktop "operators" page into three legible sub-tabs while keeping every parameter.
+    let compact_norm_pages: Vec<String> = compact
+        .3
+        .iter()
+        .filter_map(|p| match p.as_str() {
+            "envelopes" => Some("operators".to_string()),
+            "operators" | "scaling_algo" => None,
+            _ => Some(p.clone()),
+        })
+        .collect();
+    assert_eq!(
+        pages, compact_norm_pages,
+        "the two layout files do not have matching pages (allowing compact operator sub-tabs)"
+    );
+    let compact_norm_ids: HashMap<u32, Vec<String>> = compact
+        .4
+        .into_iter()
+        .map(|(k, v)| {
+            let mut mapped: Vec<String> = Vec::new();
+            for p in v {
+                let norm = match p.as_str() {
+                    "envelopes" | "operators" | "scaling_algo" => "operators".to_string(),
+                    _ => p,
+                };
+                if !mapped.contains(&norm) {
+                    mapped.push(norm);
+                }
+            }
+            (k, mapped)
+        })
+        .collect();
+    assert_eq!(
+        ids, compact_norm_ids,
+        "the two layout files put parameters on different pages"
+    );
     let expected: Vec<u32> = PARAMS
         .iter()
         .map(|p| u32::from(p.id))
