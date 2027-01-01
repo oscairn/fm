@@ -75,27 +75,26 @@ export component Envelopes inherits OscairnWidget {
             property <length> y3: root.ph * (1.0 - lv * root.values[b + 5]);
             property <length> y4: root.ph * (1.0 - lv * root.values[b + 7]);
             property <length> top-y: max(0px, min(y1, min(y2, min(y3, y4))) - pad);
-            property <length> bot-y: min(root.ph, max(root.ph, max(y1, max(y2, max(y3, y4)))) + pad);
             visible: n == root.sel || lv > 0.005;
             x: 0px;
             y: top-y;
             width: min(root.pw, x4 + pad);
-            height: max(2px, bot-y - top-y);
+            height: max(2px, root.ph - top-y);
             stroke: n == root.sel ? Theme.operators[n] : Theme.operators[n].mix(Theme.surface, 0.45);
             stroke-width: thick;
             stroke-line-join: round;
             stroke-line-cap: round;
             fit: preserve;
             viewbox-x: 0;
-            viewbox-y: top-y / 1px;
+            viewbox-y: 0;
             viewbox-width: max(1, self.width / 1px);
             viewbox-height: max(1, self.height / 1px);
-            MoveTo { x: 0; y: root.ph / 1px; }
-            LineTo { x: x1 / 1px; y: y1 / 1px; }
-            LineTo { x: x2 / 1px; y: y2 / 1px; }
-            LineTo { x: x3 / 1px; y: y3 / 1px; }
-            LineTo { x: xh / 1px; y: y3 / 1px; }
-            LineTo { x: x4 / 1px; y: y4 / 1px; }
+            MoveTo { x: 0; y: (root.ph - top-y) / 1px; }
+            LineTo { x: x1 / 1px; y: (y1 - top-y) / 1px; }
+            LineTo { x: x2 / 1px; y: (y2 - top-y) / 1px; }
+            LineTo { x: x3 / 1px; y: (y3 - top-y) / 1px; }
+            LineTo { x: xh / 1px; y: (y3 - top-y) / 1px; }
+            LineTo { x: x4 / 1px; y: (y4 - top-y) / 1px; }
         }
 
         // Visual handle dots for the chosen operator.
